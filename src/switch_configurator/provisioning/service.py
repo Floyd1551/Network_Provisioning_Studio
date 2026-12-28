@@ -1,20 +1,22 @@
 import copy
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from .drivers import DRIVERS
 
 
 class ProvisioningService:
-    def __init__(self, driver_id, transport, store, log=lambda text: None):
+    def __init__(self, driver_id, transport, store, log=lambda text: None, console=False):
         self.driver = DRIVERS[driver_id]()
         self.transport, self.store, self.log = transport, store, log
+        self.console = console  # logged in over a serial cable by the switch workspace
 
-    def execute(self, command):
+    def execute(self, command, required=True):
         self.log("> " + command)
         output = self.transport.command(command)
         self.log(output or "(prompt returned)")
-        if self.driver.error(output): raise RuntimeError(f"Device rejected {command}: {output}")
+        if required and self.driver.error(output): raise RuntimeError(f"Device rejected {command}: {output}")
         return output
 
     def connect(self):
@@ -30,14 +32,31 @@ class ProvisioningService:
             self.transport.close()
             raise
 
+    def open_console(self):
+        """Continue on a console that is already logged in and identified."""
+        if self.driver.console_paging: self.transport.paged = True
+        if hasattr(self.transport, "timeout") and self.driver.id == "junos_routing": self.transport.timeout = max(self.transport.timeout, 90)
+        for command in self.driver.console_setup or self.driver.setup: self.execute(command, required=False)
+        return self.discover()
+
     def discover(self):
         self.log("[stage] Reading device configuration…")
         identity = self.execute(self.driver.identity_command)
-        running = self.execute(self.driver.running_command)
+        running = self.driver.read_console(self.execute) if self.console else self.execute(self.driver.running_command)
         extra = self.execute("/interface print detail without-paging") if self.driver.id == "routeros" else ""
         snapshot = self.driver.parse(running, identity, extra)
         snapshot.evidence = {self.driver.identity_command: identity, self.driver.running_command: running}
         if extra: snapshot.evidence["/interface print detail without-paging"] = extra
+        model = re.search(self.driver.model_pattern, identity) if self.driver.model_pattern else None
+        snapshot.model = model[1] if model else ""
+        # Link state only decorates the port view, so a device that lacks the command still opens.
+        if self.driver.status_command:
+            text = self.execute(self.driver.status_command, required=False)
+            snapshot.evidence[self.driver.status_command] = text
+        else: text = extra
+        if hasattr(self.driver, "details"): self.driver.details(snapshot, text)
+        for name, state in self.driver.links(text).items():
+            if name in snapshot.interfaces: snapshot.interfaces[name]["status"] = state
         return snapshot
 
     def preview(self, intent): return self.driver.plan(copy.deepcopy(intent), self.discover())

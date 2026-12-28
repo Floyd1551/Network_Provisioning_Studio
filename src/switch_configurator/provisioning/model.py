@@ -93,6 +93,7 @@ class Snapshot:
     interfaces: dict
     facts: dict
     evidence: dict = field(default_factory=dict)
+    model: str = ""
 
 
 @dataclass

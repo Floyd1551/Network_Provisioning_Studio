@@ -4,6 +4,7 @@ from .cli import EOS, NXOS, ArubaCX, DellOS10, JetStream
 from .extreme import ExtremeEXOS
 from .junos import JunosELS
 from . import library
+from ..provisioning.console import PROBES
 
 DRIVERS = {cls.id: cls for cls in (CiscoIOS, EOS, ArubaCX, JunosELS, ExtremeEXOS, DellOS10, JetStream, NXOS)}
 EQUIPMENT = {}  # wireless controllers, power strips and other devices without a switch front panel
@@ -34,7 +35,7 @@ def probes(style=None):
     """Read-only commands that identify a device showing this kind of prompt."""
     style = style or "hash"
     extra = [cls.version_command for cls in everything().values() if cls.prompt == style]
-    return tuple(dict.fromkeys((CLASSIC if style in ("hash", "junos", "exos") else ()) + tuple(extra)))
+    return tuple(dict.fromkeys((CLASSIC if style in ("hash", "junos", "exos") else ()) + tuple(extra) + PROBES.get(style, ())))
 
 
 def conceal(command, output):

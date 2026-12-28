@@ -23,7 +23,7 @@ class Detected:
 def clean(text):
     # Huawei prints a space and steps back over it; ProCurve starts a new line with ESC E.
     text = re.sub(r" \x1b\[1D", "", text).replace("\x1bE", "\n")
-    return re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[=>78])", "", text).replace("\r", "").replace("\x07", "")
+    return re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[=>78Z])", "", text).replace("\r", "").replace("\x07", "")
 
 
 def readable(data):

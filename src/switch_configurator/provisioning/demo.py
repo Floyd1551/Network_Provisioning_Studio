@@ -4,7 +4,7 @@ import shlex
 from .drivers import DRIVERS, ios_blocks, forti_tables
 
 SAMPLES = {
-    "ios_router": ("Cisco IOS XE Software, Version 17.12.1", """hostname LAB-ROUTER
+    "ios_router": ("Cisco IOS XE Software, Version 17.12.1\ncisco ISR4331/K9 (1RU) processor with 1648789K/6147K bytes of memory.", """hostname LAB-ROUTER
 ipv6 unicast-routing
 interface GigabitEthernet0/0
  no switchport
@@ -52,9 +52,44 @@ interface 1/1/1
 interface 1/1/2
     routing
 """),
-    "panos": ("model: PA-440\nsw-version: 11.1.4", '<config version="11.1.0"><devices><entry name="localhost.localdomain" /></devices></config>'),
+    "panos": ("hostname: LAB-PA\nmodel: PA-440\nsw-version: 11.1.4", '<config version="11.1.0"><devices><entry name="localhost.localdomain" /></devices></config>'),
     "checkpoint": ("Product version Check Point Gaia R81.20", "set hostname LAB-GAIA\nset interface eth0 ipv4-address 192.0.2.2 mask-length 24"),
     "sonicwall": ("SonicWall SonicOS 7.1", "! Synthetic SonicOS configuration\nhostname LAB-SONICWALL\ninterface X0\n ip-assignment LAN static\n exit"),
+}
+
+
+STATUS = {
+    "ios_router": """Interface              IP-Address      OK? Method Status                Protocol
+GigabitEthernet0/0     192.0.2.2       YES NVRAM  up                    up
+GigabitEthernet0/1     unassigned      YES NVRAM  administratively down down
+Vlan20                 unassigned      YES unset  down                  down""",
+    "fortios": """== [onboard]
+        ==[port1]
+                mode: static
+                ip: 192.0.2.2 255.255.255.0
+                ipv6: ::/0
+                status: up
+                speed: 1000Mbps (Duplex: full)
+        ==[port2]
+                mode: static
+                ip: 0.0.0.0 0.0.0.0
+                ipv6: ::/0
+                status: down
+                speed: n/a""",
+    "junos_routing": """Interface               Admin Link Proto    Local                 Remote
+ge-0/0/0                up    up
+ge-0/0/0.0              up    up   inet     192.0.2.2/24
+ge-0/0/1                up    down""",
+    "panos": """total configured hardware interfaces: 2
+name                    id    speed/duplex/state/fec        mac address
+--------------------------------------------------------------------------------
+ethernet1/1             16    1000/full/up/auto             00:1b:17:aa:bb:01
+ethernet1/2             17    ukn/ukn/down/auto             00:1b:17:aa:bb:02
+
+total configured logical interfaces: 1
+name                      id    vsys zone             forwarding               tag    address
+------------------- ----- ---- ---------------- ------------------------ ------ ------------------
+ethernet1/1               16    1    untrust          vr:default               0      192.0.2.2/24""",
 }
 
 
@@ -71,8 +106,19 @@ class Demo:
     def connect(self): pass
     def close(self): pass
 
+    def table_text(self, table):
+        lines = ["config " + table]
+        for key, fields in self.tables.get(table, {}).items():
+            if key != "__settings__": lines.append('    edit "' + key + '"')
+            for k, v in fields.items(): lines.append("        set " + k + " " + " ".join('"' + x + '"' for x in v))
+            if key != "__settings__": lines.append("    next")
+        return "\n".join(lines + ["end"])
+
     def command(self, command):
         self.sent.append(command)
+        if self.driver.status_command and command == self.driver.status_command: return STATUS.get(self.driver.id, "")
+        if self.driver.id == "fortios" and command.startswith("show ") and command != self.driver.running_command: return self.table_text(command[5:])
+        if command in self.driver.console_setup: return ""
         if command == self.driver.identity_command: return self.identity
         if command == self.driver.running_command or command == "run " + self.driver.running_command: return self.running
         if command == "/interface print detail without-paging":
@@ -120,15 +166,7 @@ class Demo:
                 self.context = None
                 if command == "end": self.table = None
             else: return "command parse error"
-            lines = []
-            for table, items in self.tables.items():
-                lines.append("config " + table)
-                for key, fields in items.items():
-                    if key != "__settings__": lines.append('    edit "' + key + '"')
-                    for k, v in fields.items(): lines.append("        set " + k + " " + " ".join('"' + x + '"' for x in v))
-                    if key != "__settings__": lines.append("    next")
-                lines.append("end")
-            self.running = "\n".join(lines) + "\n"
+            self.running = "\n".join(map(self.table_text, self.tables)) + "\n"
             return ""
         if command == "configure terminal": return ""
         if command in ("end", "exit"): self.context = None

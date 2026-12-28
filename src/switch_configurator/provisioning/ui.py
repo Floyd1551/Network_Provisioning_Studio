@@ -10,6 +10,10 @@ from .service import ProvisioningService
 from .demo import Demo
 from .transport import SSHTransport
 from ..activity import Activity
+from ..model import natural_key
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
 
 class Job(QThread):
@@ -67,12 +71,33 @@ class EntryDialog(QDialog):
         return {k: (w.currentText() if isinstance(w, QComboBox) else w.text().strip()) for k, w in self.fields.items()}
 
 
+class PortTiles(QListWidget):
+    """One card per interface: name, address and link."""
+    def __init__(self):
+        super().__init__()
+        self.setViewMode(QListWidget.ViewMode.IconMode); self.setMovement(QListWidget.Movement.Static); self.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.setSpacing(6); self.setWordWrap(True); self.setUniformItemSizes(True)
+
+    def show_ports(self, snapshot):
+        self.clear()
+        for name, port in sorted((snapshot.interfaces if snapshot else {}).items(), key=lambda pair: natural_key(pair[0])):
+            state = port.get("status")
+            item = QListWidgetItem("\n".join((name, port.get("address") or "No address", "● " + state if state else "Link state unknown")))
+            item.setData(Qt.ItemDataRole.UserRole, name); item.setSizeHint(QSize(190, 84)); item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item.setForeground(QColor("#63dfbd" if state == "up" else "#9bacc0")); item.setBackground(QColor("#173b3a" if state == "up" else "#141d28"))
+            item.setToolTip("Address can be set here." if port["editable"] else "View only.")
+            self.addItem(item)
+
+    def chosen(self): return self.currentItem().data(Qt.ItemDataRole.UserRole) if self.currentItem() and self.currentItem().isSelected() else None
+
+
 class ProvisioningPane(QWidget):
     history_changed = Signal()
+    controls_changed = Signal()
     def __init__(self, store, parent=None, *, allow_simulation=False):
         super().__init__(parent)
         self.store, self.service, self.snapshot, self.job = store, None, None, None
-        self.intent = Intent()
+        self.intent, self.owner = Intent(), None  # owner: the device the draft was made for
         layout = QVBoxLayout(self)
         title = QLabel("Router & firewall provisioning"); title.setObjectName("brand"); layout.addWidget(title)
         self.platform = QComboBox()
@@ -104,7 +129,13 @@ class ProvisioningPane(QWidget):
         self.status = QLabel("Choose a platform and connect. All new drivers are experimental and hardware-untested.")
         self.status.setWordWrap(True); layout.addWidget(self.status)
         self.operation_activity = Activity(); layout.addWidget(self.operation_activity)
-        tabs = QTabWidget(); layout.addWidget(tabs, 1)
+        tabs = self.sections = QTabWidget(); layout.addWidget(tabs, 1)
+        ports = QWidget(); column = QVBoxLayout(ports)
+        self.tiles = PortTiles(); column.addWidget(self.tiles)
+        self.address_button = QPushButton("Set address on selected interface…"); column.addWidget(self.address_button)
+        self.address_button.clicked.connect(lambda: self.add_entry("interfaces", self.tiles.chosen()))
+        self.tiles.itemSelectionChanged.connect(lambda: self.address_button.setEnabled(self.can_address()))
+        tabs.addTab(ports, "Interfaces")
         editor = QWidget(); work = QVBoxLayout(editor)
         self.capability_label = QLabel(); self.capability_label.setWordWrap(True); work.addWidget(self.capability_label)
         wizard_row = QHBoxLayout()
@@ -138,11 +169,48 @@ class ProvisioningPane(QWidget):
     @property
     def busy(self): return self.job is not None
 
+    @property
+    def on_console(self): return self.service is not None and self.service.console
+
+    def link(self): return "DEMO" if self.service.transport.simulated else "LIVE CONSOLE" if self.service.console else "LIVE SSH"
+
+    def can_address(self):
+        port = self.snapshot.interfaces.get(self.tiles.chosen()) if self.snapshot else None
+        return bool(port and port["editable"] and not self.busy and "interfaces" in self.service.driver.capabilities)
+
+    def set_link(self, ident, mode):
+        """Show which device is open without triggering the reactions meant for the user's own choices."""
+        for box in (self.platform, self.mode): box.blockSignals(True)
+        extra = self.mode.findText("Console cable")
+        if mode == "Console cable" and extra < 0: self.mode.addItem(mode)
+        elif mode != "Console cable" and extra >= 0: self.mode.removeItem(extra)
+        self.platform.setCurrentIndex(self.platform.findData(ident)); self.mode.setCurrentText(mode)
+        for box in (self.platform, self.mode): box.blockSignals(False)
+
+    def adopt(self, service, snapshot):
+        """Take over a console session that the main window opened."""
+        if self.service: self.service.transport.close()
+        kept = self.owner in (None, (snapshot.platform, snapshot.hostname)) and self.platform.currentData() == snapshot.platform
+        if not kept: self.intent = Intent()
+        self.service = service
+        self.set_link(snapshot.platform, "Console cable")
+        self.discovered(snapshot); self.sections.setCurrentIndex(0); self.update_controls()
+
+    def release(self, reason):
+        """The console session ended. The draft stays for the same device."""
+        self.service.transport.close()
+        self.service = self.snapshot = None
+        self.set_link(self.platform.currentData(), "SSH")
+        self.tiles.show_ports(None); self.discovery.clear()
+        self.operation_activity.end(reason); self.status.setText(reason)
+        self.update_controls()
+
     def update_controls(self):
         driver = DRIVERS[self.platform.currentData()]()
         connected = self.snapshot is not None and not self.busy and self.service is not None and self.service.transport.simulated == (self.mode.currentText() == "Demo")
         self.credentials.setVisible(self.mode.currentText() == "SSH")
-        for w in (self.platform, self.mode, self.credentials, self.connect_button): w.setEnabled(not self.busy)
+        for w in (self.platform, self.mode, self.credentials, self.connect_button): w.setEnabled(not self.busy and not self.on_console)
+        self.address_button.setEnabled(self.can_address())
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
         self.backup_button.setEnabled(connected)
         self.wizard_button.setEnabled(connected and bool(driver.capabilities))
@@ -165,10 +233,12 @@ class ProvisioningPane(QWidget):
                 else: details = "Masquerade " + row["source"] + " through " + row["out_interface"]
                 item = QTreeWidgetItem([names[kind], row.get("name", row.get("id")), details])
                 item.setToolTip(2, details); self.draft.addTopLevelItem(item)
+        self.controls_changed.emit()
 
     def platform_changed(self):
         if self.service: self.service.transport.close()
-        self.service, self.snapshot, self.intent = None, None, Intent()
+        self.service, self.snapshot, self.intent, self.owner = None, None, Intent(), None
+        self.tiles.show_ports(None)
         self.discovery.clear()
         self.status.setText("Platform changed. Connect to discover this device.")
         self.update_controls()
@@ -188,8 +258,9 @@ class ProvisioningPane(QWidget):
         self.job.deleteLater(); self.job = None; self.update_controls(); self.history_changed.emit()
 
     def failure(self, message):
-        self.operation_activity.end("Failed: " + message + " Check the target, credentials and trusted host keys before reconnecting.")
+        self.operation_activity.end("Failed: " + message + ("" if self.on_console else " Check the target, credentials and trusted host keys before reconnecting."))
         self.snapshot = None
+        self.tiles.show_ports(None)
         self.status.setText("Operation failed. Reconnect or refresh before provisioning.")
         self.activity.appendPlainText("ERROR: " + message)
         QMessageBox.critical(self, "Provisioning failed", message)
@@ -208,19 +279,21 @@ class ProvisioningPane(QWidget):
 
     def discovered(self, snapshot):
         self.operation_activity.end("Ready — " + snapshot.hostname + ". Discovery completed.")
-        self.snapshot = snapshot
+        self.snapshot, self.owner = snapshot, (snapshot.platform, snapshot.hostname)
+        self.tiles.show_ports(snapshot)
         self.discovery.setPlainText(json.dumps(snapshot.interfaces, indent=2) + "\n\n" + snapshot.running)
-        self.status.setText(("DEMO" if self.service.transport.simulated else "LIVE SSH") + " • " + snapshot.hostname + " • " + str(len(snapshot.interfaces)) + " interfaces • Experimental driver")
+        self.status.setText(self.link() + " • " + snapshot.hostname + (" • " + snapshot.model if snapshot.model else "") + " • " + str(len(snapshot.interfaces)) + " interfaces • Experimental driver")
 
     def refresh(self):
         if self.service: self.run(self.service.discover, self.discovered)
 
-    def add_entry(self, kind):
+    def add_entry(self, kind, name=None):
         if not self.snapshot: return
         if kind == "services":
             from .services_ui import ServiceDialog
             dialog = ServiceDialog(self.snapshot, self)
         else: dialog = EntryDialog(kind, self.snapshot, self)
+        if name: dialog.fields["name"].setCurrentText(name)
         if dialog.exec() != QDialog.DialogCode.Accepted: return
         import copy
         intent = copy.deepcopy(self.intent)
@@ -229,6 +302,7 @@ class ProvisioningPane(QWidget):
         except ValueError as e:
             QMessageBox.warning(self, "Invalid draft", str(e)); return
         self.intent = intent; self.update_controls()
+        if name: self.sections.setCurrentIndex(1)  # the draft, where it is reviewed
 
     def open_wizard(self):
         if self.busy or not self.snapshot: return
@@ -281,7 +355,7 @@ class ProvisioningPane(QWidget):
         if self.busy: QTimer.singleShot(50, lambda: self.review(plan)); return
         dialog = QDialog(self); dialog.setWindowTitle("Review router / firewall provisioning"); dialog.resize(1000, 780)
         layout = QVBoxLayout(dialog)
-        title = QLabel(("DEMO" if self.service.transport.simulated else "LIVE SSH") + " • " + plan.snapshot.hostname + " • " + self.service.driver.label); title.setWordWrap(True); layout.addWidget(title)
+        title = QLabel(self.link() + " • " + plan.snapshot.hostname + " • " + self.service.driver.label); title.setWordWrap(True); layout.addWidget(title)
         warnings = QLabel("\n".join(plan.warnings) + "\n" + plan.persistence); warnings.setWordWrap(True); layout.addWidget(warnings)
         tabs = QTabWidget(); layout.addWidget(tabs)
         for title, text in (("Native commands", "\n".join(plan.commands)), ("Requested settings", json.dumps(plan.intent.to_dict(), indent=2)), ("Before configuration", plan.snapshot.running)):

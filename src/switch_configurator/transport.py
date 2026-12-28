@@ -35,14 +35,17 @@ class Login:
 # Factory names such as "ProCurve Switch 2910al-24G" and "ICX7150-48P Router" contain spaces.
 NAME = r"[\w.-]+|(?:HP|HPE|ProCurve|Aruba)(?: [\w.+-]+)+|[\w.-]+ (?:Switch|Router)"
 HASH = rf"({NAME})#"
-JUNOS = r"([\w.-]+@[\w.-]+)>"
+JUNOS = r"([\w.-]+@[\w.-]+(?:\([\w-]+\))?)>"  # PAN-OS adds its high-availability role
 ANGLE = r"<([\w.-]+)>"
 PAREN = r"\(([^()\n]+)\) >"
 APC = r"((?i:apc))>"
 CYBERPOWER = r"((?i:CyberPower)) >"
 BRACKET = r"\[([\w.-]+)\]>"
 SHELL = r"((?:(?:[\w.-]+@)?[\w.-]+:[~/]\S* ?)?[$#])"  # a Linux prompt, often just "$" or "#"
-READY = ("junos", "exos", "hash", "angle", "paren", "apc", "cyberpower", "bracket", "shell")
+FORTI = r"([\w.-]+) [#$]"
+MIKROTIK = r"(?:.*> )?(\[[^\]\s]+@[^\]\n]+\]) (?:/[^>\n]*)?>"
+ROOT_SHELL = r"(?:^|\n)root@[\w.-]*(?:%|:~ #)\s*$"  # Junos opens a Unix shell for root
+READY = ("forti", "mikrotik", "clish", "junos", "exos", "hash", "angle", "paren", "apc", "cyberpower", "bracket", "shell")
 EXOS = r"\*?\s*(?:Slot-\d+\s+)?([\w.-]+)\.\d+\s+#"
 
 
@@ -51,10 +54,11 @@ def console_state(output):
     if re.search(r"\[yes/no\]:?\s*$", output, re.I): return "setup", ""
     if re.search(r"press\s+(?:<?return>?|<?enter>?|any key)[^\n]*\s*$", output, re.I): return "gate", ""
     line = output.rsplit("\n", 1)[-1].strip()
-    for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH), ("angle", ANGLE), ("paren", PAREN), ("apc", APC), ("cyberpower", CYBERPOWER), ("bracket", BRACKET), ("shell", SHELL)):
+    if re.search(r"(?:new|old|current|confirm|re-?type|re-?enter)\b[^\n]*password[^\n]*[:>]$", line, re.I): return "newpass", ""
+    for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH), ("angle", ANGLE), ("paren", PAREN), ("apc", APC), ("cyberpower", CYBERPOWER), ("bracket", BRACKET), ("shell", SHELL), ("forti", FORTI), ("mikrotik", MIKROTIK)):
         match = re.fullmatch(pattern, line)
         if match and not (style == "hash" and set(match[1]) <= set("-_.")): return style, match[1]
-    if re.fullmatch(r"\S.*?\((?:config|conf|vlan|eth)[^)\n]*\)#|[\w.-]+@[\w.-]+#", line): return "config", ""
+    if re.fullmatch(r"\S.*?\((?:config|conf|vlan|eth|dhcp)[^)\n]*\)#|[\w.-]+@[\w.-]+#|[\w.-]+ \([^)\n]+\) [#$]", line): return "config", ""
     match = re.fullmatch(rf"({NAME})>", line)
     if match: return "user", match[1]
     if re.search(r"password(?: for [^\n:]*)?\s*:$", line, re.I): return "password", ""
@@ -76,7 +80,7 @@ class SerialTransport:
         self.serial = self.found = None
         self.hostname = None
         self.prompt_style = "hash"
-        self.allow_paging = False
+        self.allow_paging = self.paged = False  # paged: this system has no way to turn paging off for one session
         self.console_required = self.no_reply = False
         self.stopped = threading.Event()
         self.lock = threading.Lock()
@@ -167,6 +171,7 @@ class SerialTransport:
         """Advance through login states to a privileged prompt. Never answers setup questions."""
         send = lambda text: self.serial.write(text.encode("utf-8") + b"\r")
         login, asked, gates, enabled = None, {"login": 0, "enable": 0}, 0, False
+        mikrotik = shell = False
         sent, error, hostname, expired = None, "", "", False
         boot_end = time.monotonic() + self.boot_limit
         if booting: self._wait_for_boot(boot_end)
@@ -176,6 +181,13 @@ class SerialTransport:
         while True:
             state, host, output = self._read_state(data, self.boot_retry if booting else None)
             data, hostname = b"", host or hostname
+            mikrotik = mikrotik or "mikrotik" in output.lower()
+            if not shell and re.search(ROOT_SHELL, output):
+                shell = True
+                send("cli"); continue
+            if shell and state == "user": state = "junos"  # a Juniper without a name shows only "root>"
+            # Check Point has no enable mode, and says so with this message.
+            if state == "user" and sent == "enable" and re.search(r"CLINFR\d+\s+Invalid command", output): state = "clish"
             if state is None:
                 if booting and time.monotonic() < boot_end:
                     if output.strip(): self._wait_for_boot(boot_end)
@@ -186,7 +198,9 @@ class SerialTransport:
                 self._need_console("The device answered, but its prompt was not recognized. Continue in Raw console.")
             if state in READY:
                 self.hostname, self.prompt_style = host, state
+                self.paged = state == "forti"
                 return
+            if state == "newpass": self._need_console("The device wants its password changed before it can be used. Do that in Raw console, then reconnect.")
             if state == "setup": self._need_console("The device is asking its first-time setup question. Answer it in Raw console, then reconnect.")
             if state == "config": self._need_console("The device is in configuration mode, possibly with someone's unfinished work. Send Ctrl+Z in Raw console, then reconnect.")
             if state == "gate":
@@ -222,7 +236,8 @@ class SerialTransport:
             if kind == "enable": send(answer.secret); sent = "secret"
             else:
                 login = answer
-                if state == "username": send(login.username); sent = "username"
+                # Asks RouterOS for plain text without colors or wrapping, for this login only.
+                if state == "username": send(login.username + ("+ct511w4098h" if mikrotik and "+" not in login.username else "")); sent = "username"
                 else: send(login.password); sent = "password"
 
     def _read_prompt(self, limit=None):
@@ -244,8 +259,13 @@ class SerialTransport:
             elif self.prompt_style == "cyberpower": pattern = host + " >"
             elif self.prompt_style == "bracket": pattern = rf"\[{host}\]>"
             elif self.prompt_style == "shell": pattern = host
-            else: pattern = host + r"(?:\((?:config|conf|vlan|eth)[^)\n]*\))?#"
+            elif self.prompt_style == "clish": pattern = host + ">"
+            elif self.prompt_style == "forti": pattern = host + r"(?: \([^)\n]+\))? [#$]"
+            elif self.prompt_style == "mikrotik": pattern = rf"(?:{host} (?:/[^>\n]*)?> ?)+"
+            else: pattern = host + r"(?:\((?:config|conf|vlan|eth|dhcp)[^)\n]*\))?#"
             if re.search(r"(?:^|\n)" + pattern + r"[ \t]*$", output):
+                # RouterOS repaints its prompt before the answer, so there it counts only once the line is quiet.
+                if self.prompt_style == "mikrotik" and chunk: continue
                 return output
             # Lantronix stops after a screen of text and waits for Space. Its manual does not say what it shows meanwhile.
             if self.prompt_style == "bracket" and not chunk and time.monotonic() - last >= self.page_pause and output.count("\n") - page >= 20:
@@ -255,8 +275,8 @@ class SerialTransport:
                 continue
             pager = r"--\s*[Mm][Oo][Rr][Ee]\s*--|---\(more[^)]*\)---|Press <SPACE> to continue|More: <space>,[^\n]*?<return>"
             if re.search(pager, output):
-                if not self.allow_paging: raise RuntimeError("Paging detected; response is incomplete. Reconnect after disabling paging.")
-                output = re.sub(pager, "", output)
+                if not self.allow_paging and not self.paged: raise RuntimeError("Paging detected; response is incomplete. Reconnect after disabling paging.")
+                output = re.sub(pager, "\0" if self.prompt_style == "forti" else "", output)
                 self.serial.write(b" ")
         raise TimeoutError("Console prompt timed out. Device state is uncertain; inspect the console and refresh before editing.")
 
@@ -279,12 +299,18 @@ class SerialTransport:
             self.serial.write(command.encode("ascii") + b"\r")
             output = self._read_prompt()
         output = re.sub(r"(?i), next page: Space, next line: [^,\n]*, quit: Control-C", "", output)
+        output = re.sub(r"\0 *", "", output)  # FortiOS erases its page marker with spaces
         lines = output.splitlines()
+        if self.prompt_style == "mikrotik":
+            echo = max((i for i, line in enumerate(lines) if self.hostname in line and line.rstrip().endswith(command)), default=-1)
+            lines = [line for line in lines[echo + 1:] if not line.strip().startswith(self.hostname + " ")]
+            if lines and lines[0].strip() == command: lines.pop(0)
+            return "\n".join(lines).strip()
         if lines and lines[0].strip() == command: lines.pop(0)
         if lines and lines[-1].strip().endswith(("#", ">", "]", "$")): lines.pop()
         # Junos emits edit context immediately before the configuration prompt.
         if self.prompt_style == "junos":
-            lines = [line for line in lines if not re.fullmatch(r"\[edit[^\]]*\]|\{(?:master|backup)(?::\d+)?\}", line.strip())]
+            lines = [line for line in lines if not re.fullmatch(r"\[edit[^\]]*\]|\{(?:master|backup|primary|secondary)(?::\w+)?\}", line.strip())]
         return "\n".join(lines).strip()
 
     def probe(self, command):

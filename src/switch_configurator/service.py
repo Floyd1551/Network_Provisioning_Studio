@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from .connected import ERROR, Links, attach, read_links
 from .vendors.library import Equipment
 from .model import ChangeSet
+from .provisioning.console import BEFORE, RouterSession, open_session, recognize
 from .vendors import conceal, get_driver, identify, probes
 
 @dataclass
@@ -28,6 +29,11 @@ class Service:
     def __init__(self, transport, store, log=lambda text: None, driver_id="auto"):
         self.transport, self.store, self.log = transport, store, log
         self.driver = None if driver_id == "auto" else get_driver(driver_id)
+        self.routed = False
+
+    def open_router(self, driver_id):
+        self.driver, self.routed = None, True
+        return open_session(driver_id, self.transport, self.store, self.log)
 
     def execute(self, command, required=True):
         self.log("> " + command)
@@ -46,10 +52,13 @@ class Service:
             # Only read-only identity probes precede platform-specific session setup.
             style = getattr(self.transport, "prompt_style", None)
             for command in (self.driver.version_command,) if self.driver else probes(style):
+                if command in BEFORE and self.driver is None: self.execute(BEFORE[command], required=False)
                 self.log("> " + command)
                 output = getattr(self.transport, "probe", self.transport.command)(command)
                 output = conceal(command, output)
                 self.log(output)
+                router = recognize(command, output) if self.driver is None or self.driver.id in ("cisco_ios", "juniper_junos") else None
+                if router: return self.open_router(router)
                 if self.driver:
                     if not self.driver.matches(output): raise ValueError(f"Device identity does not match selected {self.driver.label}.")
                     break
@@ -63,7 +72,11 @@ class Service:
                 self.transport.timeout = max(self.transport.timeout, 90)
             # Libraries cover many models, and some lack a paging command. Output that still pages stops discovery.
             for command in self.driver.setup: self.execute(command, required=not self.driver.prompt)
-            return self.discover()
+            try: return self.discover()
+            except RuntimeError as error:
+                # A Cisco without these switch commands is a router whose model is not in the list.
+                if self.driver.id != "cisco_ios" or not re.match(r"Device rejected show (?:interfaces status|vlan brief)", str(error)): raise
+                return self.open_router("ios_router")
         except Exception:
             self.transport.close()
             raise
@@ -76,7 +89,7 @@ class Service:
         return self.driver.parse(outputs)
 
     def read_connected(self, device):
-        if isinstance(device, Equipment): return Connected(Links(None, None), {})
+        if isinstance(device, (Equipment, RouterSession)): return Connected(Links(None, None), {})
         outputs, problem, lost, answers = {}, "", False, {"neighbor": [], "address": []}
         try:
             self.log("[stage] Reading neighbors…")

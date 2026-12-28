@@ -21,6 +21,26 @@ Palo Alto, Check Point and SonicWall entries in this SSH workspace are explicitl
 
 The switch drivers in [SUPPORTED_PLATFORMS.md](SUPPORTED_PLATFORMS.md) continue to handle Layer 2 switching independently. An Aruba routing selection does not add firewall capabilities; a Cisco ACL does not become a stateful firewall.
 
+## Over a console cable
+
+Plug in the cable, or choose the COM port and **Connect**. The app finds the speed, logs in, recognizes the system and opens it in **Routers / firewalls**. Drafts, review, backup and readback work as they do over SSH. This has been tested with scripted consoles only.
+
+| System | How it is recognized | Notes |
+| --- | --- | --- |
+| Cisco IOS / IOS-XE | Router model in `show version`, or the switch commands are refused | Ports without an address can be edited on routers |
+| FortiOS 7 | `NAME #` prompt and `get system status` | Reads only the tables this driver uses, because the full configuration takes many minutes at console speed. Long output is paged with Space, so no setting is changed |
+| Juniper SRX and other Junos routers | Model in `show version` that is not EX or QFX | From root's Unix shell the app sends `cli` |
+| MikroTik RouterOS 7 | `[user@name] >` prompt | Adds `+ct511w4098h` to the user name for plain, unwrapped text; this lasts for that login only |
+| Palo Alto, Check Point, SonicWall | Their own identity commands | View only |
+
+- The console bar stays visible. Disconnect before using SSH in the same workspace.
+- A draft returns only if the same platform and device name come back.
+- If a device demands a new password, the app stops and leaves that to you in Raw console.
+- Cisco ASA, FortiOS 6, RouterOS 6, FortiGates with VDOMs or HA, and Aruba AOS-CX routing are not opened here. AOS-CX opens as a switch.
+- CDP/LLDP neighbors are not read for routers yet.
+
+The **Interfaces** tab shows each port's address and link for both console and SSH sessions. AOS-CX and SonicWall show no link state.
+
 ## Workflow
 
 1. Open **Routers / firewalls**. Choose the exact OS family.

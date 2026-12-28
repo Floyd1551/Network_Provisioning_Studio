@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 from .model import ChangeSet, PROFILES, natural_key
 from .transport import DemoTransport, SerialTransport
 from .service import Service
+from .provisioning.console import RouterSession
 from .storage import Store
 from .vendors.library import Equipment, read_only
 from .vendors import DRIVERS, EQUIPMENT, get_driver, load_libraries
@@ -412,8 +413,10 @@ class Window(QMainWindow):
         self.saved_devices.connect_requested.connect(self.load_saved_connection)
         self.saved_devices.capture_requested.connect(self.capture_lab_evidence)
         self.tabs.addTab(self.saved_devices, "Saved devices")
-        self.tabs.currentChanged.connect(lambda _: (self.switch_header.setVisible(self.tabs.currentWidget() not in (self.provisioning, self.firewall_api, self.saved_devices)), self.status.setVisible(self.tabs.currentWidget() not in (self.provisioning, self.firewall_api, self.saved_devices))))
+        self.tabs.currentChanged.connect(self.show_header)
+        self.provisioning.controls_changed.connect(self.update_controls)
         self.provisioning.history_changed.connect(self.update_history)
+        self.provisioning.history_changed.connect(lambda: setattr(self, "last_activity", time.monotonic()))
         self.status = label("Ready. Select the connection settings for your device.", "muted")
         layout.addWidget(self.status)
         self.update_history()
@@ -423,6 +426,16 @@ class Window(QMainWindow):
         self.poll_timer = QTimer(self); self.poll_timer.setInterval(2000); self.poll_timer.timeout.connect(self.poll_ports)
         self.link_timer = QTimer(self); self.link_timer.setInterval(10000); self.link_timer.timeout.connect(self.check_link)
         if auto_connect: self.poll_timer.start(); self.link_timer.start()
+
+    def show_header(self, _=None):
+        """The connection bar belongs to the switch pages, and to a router reached over the console."""
+        current = self.tabs.currentWidget()
+        shown = current not in (self.provisioning, self.firewall_api, self.saved_devices)
+        self.switch_header.setVisible(shown or current is self.provisioning and self.provisioning.on_console)
+        self.status.setVisible(shown)
+
+    def leave_router(self, reason="The console session ended."):
+        if self.provisioning.on_console: self.provisioning.release(reason); self.show_header()
 
     def poll_ports(self):
         if self.polling or self.closing: return
@@ -437,11 +450,11 @@ class Window(QMainWindow):
         present = {port.device for port in ports}
         for active in (self.attempt, self.probe):
             if active and active.port not in present: active.transport.cancel()
-        if self.busy or self.closing or QApplication.activeModalWidget(): return
+        if self.busy or self.closing or QApplication.activeModalWidget() or self.provisioning.on_console and self.provisioning.busy: return
         added, removed = self.auto.update(ports)
         if added or removed: self.fill_sources(ports)
         if any(port.device == self.live_port for port in removed): self.disconnected(f"{self.live_port} was unplugged.")
-        elif removed and self.device is None: self.connection_activity.end("Console cable unplugged. Plug one in to connect.")
+        elif removed and self.device is None and not self.provisioning.on_console: self.connection_activity.end("Console cable unplugged. Plug one in to connect.")
         self.try_next()
 
     def fill_sources(self, ports):
@@ -463,7 +476,7 @@ class Window(QMainWindow):
 
     def try_next(self):
         """Look for a device on the next waiting port without blocking the controls."""
-        if not self.auto_check.isChecked() or self.busy or self.probe or self.closing or self.device or self.changes.ports or self.changes.vlans: return
+        if not self.auto_check.isChecked() or self.busy or self.probe or self.closing or self.device or self.provisioning.on_console or self.changes.ports or self.changes.vlans: return
         port = self.auto.next_port(time.monotonic())
         if port is None: return
         transport = self.new_transport(port.device, None)
@@ -513,6 +526,7 @@ class Window(QMainWindow):
         port, self.live_port = self.live_port, None
         if self.service: self.service.transport.close()
         if self.identity and (self.changes.ports or self.changes.vlans): self.parked = (self.identity, self.changes)
+        self.leave_router(reason)
         self.service = self.device = self.identity = None
         self.changes = ChangeSet()
         if port: self.auto.release(port)
@@ -545,12 +559,12 @@ class Window(QMainWindow):
 
     def check_link(self):
         """Notice a cable moved to another device. Stops when unused so the device can log itself out."""
-        if self.link_check or self.busy or self.closing or not self.live_port or not self.device or time.monotonic() - self.last_activity > 600: return
+        if self.link_check or self.busy or self.closing or not self.live_port or not (self.device or self.provisioning.on_console and not self.provisioning.busy) or time.monotonic() - self.last_activity > 600: return
         service = self.service
         task = self.link_check = Task(service.transport.alive)
         def done(alive, _):
             self.link_check = None
-            if not alive and self.service is service and not self.busy and not QApplication.activeModalWidget():
+            if not alive and self.service is service and not self.busy and not self.provisioning.busy and not QApplication.activeModalWidget():
                 self.disconnected("The device stopped answering, or the cable was moved.")
         task.done.connect(done)
         self.start_background(task)
@@ -634,6 +648,7 @@ class Window(QMainWindow):
     def connected_read(self, result):
         device, found = result
         self.reading = False
+        if isinstance(device, RouterSession): self.connection_activity.end(self.ready_text); return
         if device is not self.device or self.closing: return
         if isinstance(device, Equipment): self.connection_activity.end(self.ready_text); return
         if found.lost:
@@ -669,7 +684,7 @@ class Window(QMainWindow):
         if transport.stopped.is_set() or message.startswith("Login cancelled"):
             self.connection_activity.end("Connection cancelled. Click Connect to try again."); self.status.setText("Connection cancelled.")
             return True
-        unknown = transport.hostname and service.driver is None
+        unknown = transport.hostname and service.driver is None and not service.routed
         if transport.console_required or unknown:
             if unknown: message = f"{transport.hostname} answered, but its system is not supported for visual editing yet. You can use it here as a live terminal."
             self.transcript.appendPlainText(message)
@@ -697,6 +712,7 @@ class Window(QMainWindow):
         QMessageBox.critical(self, "Operation failed", message)
 
     def update_controls(self):
+        router = self.provisioning.on_console
         available = self.device is not None and not self.busy
         for widget in (self.source, self.baud, self.platform, self.scan_button, self.connect_button, self.terminal_button): widget.setEnabled(not self.busy)
         valid_source = self.source.currentData() is not None or self.allow_simulation
@@ -715,8 +731,10 @@ class Window(QMainWindow):
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
         self.preview_button.setEnabled(available and bool(self.changes.ports or self.changes.vlans))
         self.clear_button.setEnabled(not self.busy and bool(self.changes.ports or self.changes.vlans))
-        self.send_button.setEnabled(self.service is not None and not self.busy)
-        self.raw.setEnabled(self.service is not None and not self.busy)
+        self.send_button.setEnabled(self.service is not None and not self.busy and not router)
+        self.raw.setEnabled(self.service is not None and not self.busy and not router)
+        if router and self.provisioning.busy:
+            for widget in (self.source, self.baud, self.platform, self.scan_button, self.connect_button, self.terminal_button, self.disconnect_button, self.refresh_button): widget.setEnabled(False)
 
     def connect_device(self):
         if self.busy: self.cancel_attempt(); return
@@ -755,6 +773,7 @@ class Window(QMainWindow):
             except ValueError as error:
                 QMessageBox.information(self, "No simulator", str(error))
                 return
+        self.leave_router()
         if self.service: self.service.transport.close()
         self.device = None
         self.changes = ChangeSet()
@@ -779,7 +798,7 @@ class Window(QMainWindow):
             QMessageBox.information(self, "Raw console", "Select a physical COM port first. Check the cable and driver, then Rescan if none are listed.")
             return
         if QMessageBox.question(self, "Open manual console", "Open an unrestricted console on " + port + "?\nThis ends the managed session and discards staged changes. Manual edits bypass deployment review and verification.") != QMessageBox.StandardButton.Yes: return
-        self.stop_probe(); self.auto.hold(port)
+        self.stop_probe(); self.auto.hold(port); self.leave_router()
         if self.service: self.service.transport.close()
         self.service = self.live_port = None
         self.device = None
@@ -795,7 +814,28 @@ class Window(QMainWindow):
         self.pending.setText("No staged changes")
         self.details.clear()
 
+    def router_opened(self, session):
+        """Hand a router or firewall to its own workspace, with the console still open."""
+        note = ""
+        if self.attempt:
+            attempt, self.attempt = self.attempt, None
+            self.live_port = attempt.port
+            key = self.auto.ports[attempt.port].key if attempt.port in self.auto.ports else attempt.port
+            self.store.set_setting("bauds", self.store.setting("bauds", {}) | {key: attempt.transport.baud})
+            problem = self.broker.connected(session.hostname)
+            if problem: note = " " + problem
+        self.device = self.identity = None
+        self.changes = ChangeSet()
+        self.render_ports()
+        self.session.setText("LIVE SESSION")
+        self.metrics.setText("   /   ".join(filter(None, (session.hostname, session.snapshot.model, session.service.driver.label))))
+        self.ready_text = "Ready — " + session.hostname + "." + note
+        self.connection_activity.end(self.ready_text)
+        self.provisioning.adopt(session.service, session.snapshot)
+        self.tabs.setCurrentWidget(self.provisioning); self.show_header()
+
     def discovered(self, device):
+        if isinstance(device, RouterSession): self.router_opened(device); return
         self.device = device
         self.identity, note = self.device_identity(device), ""
         if self.attempt:
@@ -865,6 +905,7 @@ class Window(QMainWindow):
         self.run(action.label.rstrip("…") + "…", lambda: self.service.act(plan), done)
 
     def refresh(self):
+        if self.provisioning.on_console: self.provisioning.refresh(); return
         if self.service: self.run_device("Reading device state…", self.service.discover, self.discovered)
 
     def load_saved_connection(self, profile, credentials):

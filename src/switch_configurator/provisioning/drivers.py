@@ -56,10 +56,25 @@ def routeros_rows(text):
     return rows
 
 
+CISCO_ROUTER = re.compile(r"(?im)^\s*cisco\s+(?:(?:ISR|ASR|CSR|IR|C8[0-9]{2}|C9[0-9]{2}(?![0-9])|C11[0-9]{2}|VG|CISCO[0-9]|[12378][0-9]{2,3})\S*)[^\n]*(?:processor|bytes of memory)")
+
+
 class Driver:
     capabilities = ("interfaces", "routes", "policies")
     persistence = "Running configuration only; save startup configuration manually."
     setup = ()
+    console_setup = ()  # used instead of setup over a cable, where nothing else turns paging off
+    console_paging = False
+    status_command = ""
+    status_pattern = ""  # name, then link state
+    model_pattern = ""
+
+    def read_console(self, execute): return execute(self.running_command)
+
+    def links(self, text):
+        """Link state by interface name: up, down or disabled."""
+        return {m[1]: "disabled" if re.search("admin|disabled", m[2]) else "up" if m[2].split()[-1] == "up" else "down"
+                for m in re.finditer(self.status_pattern, text)} if self.status_pattern else {}
     end = ()
 
     def normalize(self, text):
@@ -149,6 +164,9 @@ class IOSRouter(Driver):
     id, label, ssh_type = "ios_router", "Cisco IOS / IOS-XE — routing + ACL", "cisco_ios"
     identity_command, running_command = "show version", "show running-config"
     setup, end = ("terminal length 0",), ("end",)
+    status_command = "show ip interface brief"
+    status_pattern = r"(?m)^(\S+)\s+\S+\s+(?:YES|NO)\s+\S+\s+((?:administratively down|up|down)\s+(?:up|down))"
+    model_pattern = r"(?im)^\s*cisco\s+(\S+)[^\n]*(?:processor|bytes of memory)"
     policy_warnings = ["IOS ACLs are stateless, not a stateful firewall. Each new ACL is attached inbound and ends in implicit deny.",
                        "The egress interface is validated for planning but IOS interface ACLs do not match egress; the rule matches the specified destination prefix."]
 
@@ -157,6 +175,7 @@ class IOSRouter(Driver):
     def parse(self, running, identity, extra=""):
         if not self.matches(identity) or not re.search(r"(?m)^end\s*$", running): raise ValueError("Not a complete IOS configuration.")
         blocks = ios_blocks(running)
+        router = bool(CISCO_ROUTER.search(identity))  # a router port without an address is still a routed port
         ports, facts = {}, {"routes": {}, "acls": {}, "bindings": {}}
         from .network_services import facts as service_facts
         facts["service_lines"] = service_facts(blocks)
@@ -168,7 +187,7 @@ class IOSRouter(Driver):
                 unsupported = any(re.match(r"(?:switchport(?:\s|$)|(?:ip )?vrf|channel-group|ip unnumbered|ip address .* (?:secondary|dhcp)|encapsulation|service instance|zone-member|ip policy)", l) for l in lines)
                 unsupported |= any(l.startswith("ip address") and not re.fullmatch(r"ip address \S+ \S+", l) for l in lines)
                 physical = bool(re.fullmatch(r"(?:GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet)\d+(?:/\d+){0,2}", name))
-                ports[name] = dict(address=cidr, editable=physical and not unsupported and (bool(ip) or "no switchport" in lines), lines=lines)
+                ports[name] = dict(address=cidr, editable=physical and not unsupported and (bool(ip) or "no switchport" in lines or router and "no ip address" in lines), lines=lines)
                 for line in lines:
                     m = re.fullmatch(r"ip access-group (\S+) (in|out)", line)
                     if m: facts["bindings"][name + ":" + m[2]] = {"acl": m[1]}
@@ -216,6 +235,24 @@ class FortiOS(Driver):
     id, label, ssh_type = "fortios", "Fortinet FortiOS — routing + firewall", "fortinet"
     capabilities = ("interfaces", "routes", "policies")
     identity_command, running_command = "get system status", "show full-configuration"
+    status_command = "get system interface physical"
+    status_pattern = r"==\[([^\]\n]+)\]\n(?:(?!\s*==\[)[^\n]*\n)*?\s*status:\s*(up|down)"
+    model_pattern = r"(?m)^\s*Version:\s*(\S+)"
+    # The full configuration takes many minutes at console speed, so only what this driver uses is read.
+    console_tables = ("system interface", "router static", "firewall address", "firewall service custom", "firewall policy")
+    console_checks = ("system global", "system settings", "system central-management", "system zone", "system switch-interface", "system virtual-switch", "system sdwan")
+    defaults = {"router static": {"status": ["enable"], "distance": ["10"]}, "firewall address": {"type": ["ipmask"]},
+                "firewall service custom": {"protocol": ["TCP/UDP/SCTP"]},
+                "firewall policy": {"status": ["enable"], "nat": ["disable"], "action": ["deny"]}}
+
+    def read_console(self, execute):
+        parts = [execute("show " + table) for table in self.console_tables]
+        for table in self.console_checks:
+            text = execute("show " + table, required=False)
+            # Some models lack a table. Any other refusal could hide a mode this driver must not edit.
+            if self.error(text) and not re.search(r"command parse error", text): raise RuntimeError(f"Device rejected show {table}: {text}")
+            if not self.error(text): parts.append(text)
+        return "\n".join(parts)
     end = ("end",)
     persistence = "FortiOS writes changes immediately and persists them automatically in automatic-save mode."
     policy_warnings = ["New policies are appended after existing policies. Earlier matching rules take precedence.",
@@ -232,6 +269,9 @@ class FortiOS(Driver):
             raise ValueError("Central NAT, policy-based NGFW, manual-save and FortiManager-managed configurations are unsupported.")
         tables = forti_tables(running)
         if "system interface" not in tables: raise ValueError("Missing interface configuration.")
+        for table, values in self.defaults.items():
+            for key, item in tables.get(table, {}).items():
+                if key != "__settings__": tables[table][key] = values | item  # plain "show" leaves defaults out
         # Features whose interface ownership cannot be safely inferred by this driver.
         blocked = bool(tables.get("system zone") or tables.get("system switch-interface") or tables.get("system virtual-switch") or tables.get("system sdwan", {}).get("__settings__", {}).get("status") == ["enable"])
         ports = {}
@@ -240,7 +280,7 @@ class FortiOS(Driver):
             cidr = str(IPv4Interface("/".join(ip))) if ip[0] != "0.0.0.0" else None
             editable = not blocked and item.get("type") == ["physical"] and item.get("mode", ["static"]) == ["static"] and item.get("vrf", ["0"]) == ["0"] and item.get("secondary-IP", ["disable"]) == ["disable"]
             ports[name] = dict(address=cidr, editable=editable)
-        host = re.search(r'(?m)^\s*set hostname "?([^"\n]+)', running)
+        host = re.search(r'(?m)^\s*set hostname "?([^"\n]+)', running) or re.search(r"(?m)^\s*Hostname:\s*(\S+)", identity)
         return Snapshot(self.id, host[1] if host else "FortiGate", running, ports, tables)
 
     def build(self, intent, snap):
@@ -282,6 +322,15 @@ class RouterOS(Driver):
     id, label, ssh_type = "routeros", "MikroTik RouterOS 7 — routing + firewall + NAT", "mikrotik_routeros"
     capabilities = ("interfaces", "routes", "policies", "nat", "services")
     identity_command, running_command = "/system resource print", "/export terse"
+    model_pattern = r"(?m)^\s*board-name:\s*(.+?)\s*$"
+
+    def links(self, text):
+        found = {}
+        for entry in re.split(r"(?m)^(?=\s*\d+\s)", text):
+            m = re.match(r"\s*\d+\s+((?:[A-Z]+\s+)*)", entry)
+            name = re.search(r'(?<![\w-])name=(?:"([^"]+)"|(\S+))', entry)
+            if m and name: found[name[1] or name[2]] = "disabled" if "X" in m[1] else "up" if "R" in m[1] else "down"
+        return found
     persistence = "RouterOS applies and persists each change immediately."
     policy_warnings = ["Forward-chain filter rules are appended. Existing rules, FastTrack and established connections can take precedence.", "No default-deny or stateful baseline is installed automatically; review the complete existing ruleset."]
 
@@ -316,7 +365,8 @@ class RouterOS(Driver):
                 items = [{"disabled": "no"} | r for r in items]
             if section == "/interface wireguard": items = [{"listen-port": "13231"} | r for r in items]
             facts[section] = {r.get("comment", "unmanaged-" + str(i)): r for i, r in enumerate(items)}
-        return Snapshot(self.id, "RouterOS", running, ports, facts)
+        host = next((r["name"] for r in rows.get("/system identity", []) if "name" in r), "MikroTik")
+        return Snapshot(self.id, host, running, ports, facts)
 
     def build(self, intent, snap):
         commands, expected = [], {"interfaces": {}}
@@ -386,6 +436,11 @@ class JunosRouting(Driver):
     id, label, ssh_type = "junos_routing", "Juniper Junos — routing + SRX policies", "juniper_junos"
     identity_command, running_command = "show version", "show configuration | display set | no-more"
     setup = ("set cli screen-length 0", "set cli screen-width 511")
+    status_command = "show interfaces terse | no-more"
+    model_pattern = r"(?im)^\s*Model:\s*(\S+)"
+
+    def links(self, text):
+        return {m[1]: "disabled" if m[2] == "down" else m[3] for m in re.finditer(r"(?m)^(\S+)[ \t]+(up|down)[ \t]+(up|down)", text)}
     persistence = "Junos commit applies the candidate configuration and persists it across reboot."
     policy_warnings = ["SRX policies require existing security zones and global address-book support. New policies are appended; earlier rules take precedence."]
 
@@ -484,25 +539,48 @@ class DiscoveryOnly(Driver):
     persistence = "Discovery only. Managed provisioning is not implemented for this OS."
     def parse(self, running, identity, extra=""):
         if not self.matches(identity) or not running.strip() or self.error(running): raise ValueError("Identity or configuration output was not recognized.")
-        return Snapshot(self.id, self.label, running, {}, {})
+        host = re.search(self.host_pattern, identity + "\n" + running)
+        return Snapshot(self.id, host[1] if host else self.label, running, self.ports(running), {})
+    host_pattern = r"(?m)^\s*(?:set )?hostname:?\s+\"?([\w.-]+)"
+    def ports(self, running): return {}
     def plan(self, intent, snapshot): raise ValueError(self.persistence)
 
 
 class PANOS(DiscoveryOnly):
     id, label, ssh_type = "panos", "Palo Alto PAN-OS — discovery only", "paloalto_panos"
     identity_command, running_command = "show system info", "show config running"
+    console_setup = ("set cli pager off",)
+    status_command = "show interface all"
+    model_pattern = r"(?m)^model:\s*(\S+)"
+    def links(self, text): return {m[1]: m[2] for m in re.finditer(r"(?m)^(\S+)\s+\d+\s+[^\s/]+/[^\s/]+/(up|down)", text)}
+    def details(self, snapshot, text):
+        """PAN-OS keeps interfaces deep in its configuration tree, so take them from the status table."""
+        for name in self.links(text): snapshot.interfaces[name] = dict(address=None, editable=False)
+        for m in re.finditer(r"(?m)^(\S+)\s+\d+\s+\d+\s.*?\s(\d+\.\d+\.\d+\.\d+/\d+)\s*$", text):
+            snapshot.interfaces.setdefault(m[1], dict(editable=False))["address"] = m[2]
     def matches(self, text): return bool(re.search(r"(?m)^sw-version:\s*\d", text) and re.search(r"(?m)^model:", text))
 
 
 class CheckPoint(DiscoveryOnly):
     id, label, ssh_type = "checkpoint", "Check Point Gaia — discovery only", "checkpoint_gaia"
     identity_command, running_command = "show version all", "show configuration"
+    console_setup = ("set clienv rows 0",)
+    def ports(self, running):
+        found = {}
+        for name, key, value in re.findall(r"(?m)^set interface (\S+) (state|ipv4-address) (\S+(?: mask-length \d+)?)", running):
+            port = found.setdefault(name, dict(address=None, editable=False))
+            if key == "ipv4-address": port["address"] = value.replace(" mask-length ", "/")
+            elif value == "off": port["status"] = "disabled"
+        return found
     def matches(self, text): return bool(re.search(r"Check Point|Gaia", text, re.I))
 
 
 class SonicWall(DiscoveryOnly):
     id, label, ssh_type = "sonicwall", "SonicWall SonicOS — discovery only", "terminal_server"
     identity_command, running_command = "show version", "show current-config"
+    console_setup, console_paging = ("no cli pager session",), True
+    model_pattern = r'(?im)^\s*model:?\s+"?([^"\n]+)'
+    def ports(self, running): return {name: dict(address=None, editable=False) for name in re.findall(r"(?m)^\s*interface (X\d+)\s*$", running)}
     def matches(self, text): return bool(re.search(r"SonicOS|SonicWall", text, re.I))
 
 
