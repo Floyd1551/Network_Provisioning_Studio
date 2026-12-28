@@ -1,6 +1,6 @@
 # Requested phase status
 
-The feature set is frozen for **1.0.0rc1**. A portable Windows package, dependency manifest, offline executable smoke check and initial interface polish have been added. See [release acceptance and deployment](RELEASE.md). Physical qualification and phase 5 are not implied by the release candidate version.
+The current build is **1.0.0rc2**. A portable Windows package, dependency manifest, offline executable smoke check and initial interface polish have been added. See [release acceptance and deployment](RELEASE.md). Physical qualification and phase 5 are not implied by the release candidate version.
 
 This status distinguishes implemented software from physical device qualification.
 

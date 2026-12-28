@@ -1,6 +1,6 @@
-# Supported switch platform scope — 1.0 RC1
+# Supported switch platform scope — 1.0 RC2
 
-Support is tied to the operating system and CLI dialect, not every product carrying a manufacturer's name. All drivers are tested with synthetic fixtures and simulators only; no physical hardware has been qualified. The seven newly added drivers are marked experimental in the application.
+Support is tied to the operating system and CLI dialect, not every product carrying a manufacturer's name. All drivers are tested with synthetic fixtures and simulators only; no physical hardware has been qualified. Every driver except Cisco IOS / IOS-XE is marked experimental in the application.
 
 Core editing means port description, administrative enable/disable, access/trunk intent, access VLAN, native VLAN, allowed VLANs and VLAN creation. Routed ports, aggregation members and recognized unsupported configuration are excluded from editing. Unrecognized required discovery output stops managed configuration.
 

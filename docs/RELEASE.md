@@ -10,9 +10,11 @@ The portable ZIP remains available as an alternative:
 2. Open the extracted `NetworkProvisioningStudio` folder.
 3. Run `NetworkProvisioningStudio.exe`. Keep `_internal` alongside the executable.
 
-Python, a web server and administrator rights are not required. This is a portable x64 Windows build, not an installer. The executable is unsigned; organizational application controls may require approval. USB serial adapters still require their manufacturer's driver.
+Python, a web server and administrator rights are not required. The portable x64 build needs no installation. The executable is unsigned; organizational application controls may require approval. USB serial adapters still require their manufacturer's driver.
 
-RC2 removes Demo from all normal connection choices. Select your real connection settings. The three configuration workspaces are **Switch workspace**, **Routers / firewalls** and **Firewall APIs**. Use a provisioning wizard or a settings form to stage changes, review the native commands/payloads, then approve application. Simulations are retained only for automated verification.
+Start the app, then plug in a USB console cable. It finds the console speed, asks for a login if needed, identifies the device and opens it. You can also choose the port and speed yourself, or connect to routers and firewalls over SSH or HTTPS. Demo is no longer a connection choice.
+
+The three configuration workspaces are **Device workspace**, **Routers / firewalls** and **Firewall APIs**. Use a provisioning wizard or a settings form to stage changes, review the native commands/payloads, then approve application. Simulations are retained only for automated verification.
 
 ## Data and upgrades
 
@@ -22,7 +24,9 @@ Close the app before upgrading. Back up the data folder, extract a new release i
 
 ## Release scope
 
-- Eight switch platform drivers, five managed router/firewall CLI platforms, three firewall API rule adapters, and three additional discovery-only SSH adapters.
+- Thirteen switch platforms, five of them through command libraries.
+- Six other device types through command libraries: Cisco AireOS wireless controllers, APC rack power strips, APC and CyberPower battery backups, and Opengear and Lantronix SLC console servers.
+- Five router/firewall platforms that can be configured by command line, and three that are view-only there: PAN-OS, Check Point Gaia and SonicOS. Those three have separate firewall API rule adapters.
 - Twelve provisioning wizard scenarios, saved inventory and optional secure credentials, native review, configuration backups, readback verification and bounded network service scenarios.
 - Initial interface cleanup: consistent release branding, workflow guidance, focus/hover feedback, table styling and empty-state help.
 - Platform support is feature-specific; consult the platform, router/firewall, network-services and firewall-API documents before connecting devices.
@@ -31,7 +35,7 @@ Close the app before upgrading. Back up the data folder, extract a new release i
 
 ## Verification and rebuild
 
-The source test suite covers parsers, scenario planning, transaction guards, simulated deployment/readback, credential handling and GUI workflows. The build script stops on any test failure. The packaged executable then runs an isolated offline smoke check: all 16 switch/router discovery demos, all three API deploy/readback demos, real transport imports and all seven GUI pages. `smoke-report.json` records the result; no user data or network endpoint is used.
+The source test suite covers parsers, scenario planning, transaction guards, simulated deployment/readback, credential handling and GUI workflows. The build script stops on any test failure. The packaged executable then runs an isolated offline smoke check: discovery demos for every switch, router and other device type, all three API deploy/readback demos, real transport imports and all seven GUI pages. `smoke-report.json` records the result; no user data or network endpoint is used.
 
 Rebuild from the source folder with Python 3.11+ and a project virtual environment:
 
@@ -45,6 +49,14 @@ To build the installer, install Inno Setup 6 and run `powershell -NoProfile -Exe
 
 The package has been checked on the build machine. A clean Windows machine check, signing/installer decisions and exact-device qualification remain release acceptance work.
 
-## RC2 connection feedback
+## New in RC2 since RC1
 
-Serial scans now run in the background with an activity bar, explicit results and actionable errors. COM port and baud rate are labeled. Rescan retains a still-present selected endpoint and baud rate. Connect is disabled until an endpoint is selected. Live connection stages and final results remain visible; SSH and HTTPS workspaces also display activity feedback. This addresses the previously silent scan workflow, not hardware qualification.
+- **Automatic connection** over USB console cables: speed detection, login, identification, retry and link checks.
+- **Front panel** view of switch ports, with neighbors and learned addresses where the device reports them.
+- **More devices:** five more switch families and six other device types, through command libraries you can extend.
+- **Routers and firewalls over the console cable**, with an interface view. Ports can be turned on and off on IOS/IOS-XE, FortiOS, Junos and RouterOS.
+- **Save to startup** on Cisco IOS/IOS-XE switches and routers, so changes survive a reboot.
+- **Fix:** the clock line that older Cisco IOS adjusts by itself (`ntp clock-period`) no longer counts as a configuration change.
+- Port scans run in the background, with visible progress and clear errors.
+
+All of this has been tested against simulated devices only.

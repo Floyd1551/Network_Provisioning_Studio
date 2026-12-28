@@ -1,8 +1,10 @@
 Network Provisioning Studio - v1.0 release candidate
 
-Setup installs the application for your Windows account. Python and administrator rights are not required. Select the COM port and baud rate for a switch console, or enter SSH/HTTPS connection settings for the relevant workspace. Scan and connection progress are shown on screen.
+Setup installs the application for your Windows account. Python and administrator rights are not required. Start the app, then plug in a USB console cable. The app finds the console speed, asks for a login if the device needs one, identifies the device and opens it. Connecting only reads from the device. You can also choose a port and speed yourself, or connect to routers and firewalls over SSH or HTTPS.
 
-Device support is feature-specific. Physical-device qualification is pending and automatic recovery/rollback is not included in this release candidate. Review the documentation before using real equipment.
+Your USB console cable may need its manufacturer's driver.
+
+Device support is feature-specific. No real device has been tested yet and automatic recovery/rollback is not included in this release candidate. Review the documentation before using real equipment.
 
 Saved devices, history and configuration backups live in:
 %LOCALAPPDATA%\VisualSwitchConfigurator
