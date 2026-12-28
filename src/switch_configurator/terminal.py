@@ -30,12 +30,15 @@ class ConsoleWorker(QThread):
 
 
 class TerminalDialog(QDialog):
-    def __init__(self, port, baud, parent=None):
+    def __init__(self, port, baud, parent=None, notice=""):
         super().__init__(parent)
         self.setWindowTitle(f"Raw serial console • {port} • {baud} 8N1")
         self.resize(980, 700)
         self.setModal(True)
         layout = QVBoxLayout(self)
+        if notice:
+            reason = QLabel(notice); reason.setWordWrap(True); reason.setStyleSheet("color:#ffb071")
+            layout.addWidget(reason)
         hint = QLabel("Manual console: commands are sent exactly as entered, without model validation or automatic verification.\nLog in and leave privileged EXEC (#), Junos operational (user@host>), or EXOS (switch.1 #) before connecting.\nOutput stays in this window; it is not written to the activity database.")
         hint.setWordWrap(True)
         layout.addWidget(hint)

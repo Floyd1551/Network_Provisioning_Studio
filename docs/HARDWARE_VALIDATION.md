@@ -19,6 +19,10 @@ A live discovery capture is evidence of discovery only. Provisioning remains unv
 | --- | --- |
 | Exact model / IOS / license / stack membership | Unknown |
 | Serial discovery | Not tested |
+| Auto-connect: plugged in while powered on; speed found | Not tested |
+| Auto-connect: login form, enable, remembered login on the second plug | Not tested |
+| Auto-connect: plugged in while the switch boots | Not tested |
+| Auto-connect: cable pulled mid-session, then moved to another device | Not tested |
 | SSH discovery with verified host key | Not tested |
 | Port/VLAN discovery matches physical inventory | Not tested |
 | Access-port scenario on an unused lab port | Not tested |

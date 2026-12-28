@@ -1,7 +1,9 @@
 import os
 import sys
+import time
+from types import SimpleNamespace
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QRectF
+from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSize, QRectF
 from PySide6.QtGui import QColor, QFont, QPen, QPainter, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QSplitter,
@@ -14,7 +16,10 @@ from .service import Service
 from .storage import Store
 from .vendors import DRIVERS, get_driver
 from . import __version__
-from .activity import Activity, PortScan
+from .activity import Activity, PortScan, Task
+from .autoconnect import AutoConnect
+from .login_ui import LoginBroker
+from .logins import LoginBook
 
 STYLE = """
 QWidget { background:#101722; color:#dde6ef; font-family:'Segoe UI'; font-size:13px; }
@@ -48,6 +53,9 @@ QTabBar::tab:selected { color:#79ecd2; background:#233143; border-bottom:3px sol
 QGroupBox { border:1px solid #304155; border-radius:6px; margin-top:16px; padding-top:20px; font-weight:600; }
 QGroupBox::title { subcontrol-origin:margin; left:12px; color:#96a8bb; }
 QCheckBox { spacing:8px; }
+QCheckBox::indicator { width:14px; height:14px; border:1px solid #8d9dae; border-radius:3px; background:#0c121c; }
+QCheckBox::indicator:checked { background:#54d6ba; border-color:#54d6ba; }
+QCheckBox::indicator:disabled { border-color:#37485e; }
 QScrollBar:vertical { background:#121d2a; width:12px; }
 QScrollBar::handle:vertical { background:#34465e; min-height:25px; }
 """
@@ -229,7 +237,7 @@ def button(text, action, primary=False):
 
 
 class Window(QMainWindow):
-    def __init__(self, store, *, allow_simulation=False):
+    def __init__(self, store, *, allow_simulation=False, auto_connect=False):
         super().__init__()
         self.store = store
         self.allow_simulation = allow_simulation
@@ -238,6 +246,12 @@ class Window(QMainWindow):
         self.changes = ChangeSet()
         self.busy = False
         self.workers = []
+        self.auto = AutoConnect(store.setting("ignored_ports", []))
+        self.broker = LoginBroker(self, LoginBook(store))
+        self.attempt = self.probe = self.polling = self.live_port = self.parked = self.identity = None
+        self.link_check = None
+        self.last_activity = 0
+        self.closing = False
         self.setWindowTitle(f"Network Provisioning Studio • {__version__}")
         self.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "app.ico")))
         self.resize(1440, 990)
@@ -259,12 +273,19 @@ class Window(QMainWindow):
         if allow_simulation: self.source.addItem("Simulated switch • test fixture", None)
         else: self.source.addItem("Select a COM port", None)
         self.baud = QComboBox()
-        self.baud.addItems(["9600", "19200", "38400", "57600", "115200"])
+        self.baud.addItems(["Auto", "9600", "19200", "38400", "57600", "115200"])
         self.scan_button = button("Rescan", self.scan_ports)
         self.connect_button = button("Connect", self.connect_device, True)
         self.terminal_button = button("Raw console…", self.open_terminal)
         self.refresh_button = button("Refresh state", self.refresh)
-        for widget in (QLabel("COM port"), self.source, QLabel("Baud rate"), self.baud, self.scan_button, self.connect_button, self.terminal_button, self.refresh_button): connection.addWidget(widget)
+        self.disconnect_button = button("Disconnect", self.disconnect_device)
+        self.auto_check = QCheckBox("Connect automatically")
+        self.auto_check.setToolTip("Try USB console cables as they are plugged in. Connecting only reads from the device.")
+        self.auto_check.setChecked(auto_connect and store.setting("auto_connect", True))
+        self.auto_check.toggled.connect(self.auto_toggled)
+        self.ignore_button = button("Ignore port", self.toggle_ignore)
+        self.ignore_button.setToolTip("Never open this adapter automatically. You can still connect to it yourself.")
+        for widget in (QLabel("COM port"), self.source, QLabel("Baud rate"), self.baud, self.scan_button, self.connect_button, self.disconnect_button, self.terminal_button, self.refresh_button): connection.addWidget(widget)
         connection.addStretch()
         self.session = label("OFFLINE", "eyebrow")
         connection.addWidget(self.session)
@@ -281,9 +302,11 @@ class Window(QMainWindow):
         self.platform.addItem("Auto-detect device OS", "auto")
         for ident, cls in DRIVERS.items(): self.platform.addItem(cls.label, ident)
         platform_row.addWidget(self.platform)
+        platform_row.addWidget(self.auto_check)
+        platform_row.addWidget(self.ignore_button)
         platform_row.addWidget(label("New drivers are experimental. The device OS must match the selected platform.", "muted"), 1)
         switch_layout.addLayout(platform_row)
-        self.metrics = label("Select a COM port and baud rate, then connect", "metric")
+        self.metrics = label("Plug in a console cable, or select a COM port and connect", "metric")
         switch_layout.addWidget(self.metrics)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
@@ -384,29 +407,180 @@ class Window(QMainWindow):
         self.update_controls()
         self.source.currentIndexChanged.connect(self.update_controls)
         if not allow_simulation: self.scan_ports()
+        self.poll_timer = QTimer(self); self.poll_timer.setInterval(2000); self.poll_timer.timeout.connect(self.poll_ports)
+        self.link_timer = QTimer(self); self.link_timer.setInterval(10000); self.link_timer.timeout.connect(self.check_link)
+        if auto_connect: self.poll_timer.start(); self.link_timer.start()
+
+    def poll_ports(self):
+        if self.polling or self.closing: return
+        scan = self.polling = PortScan()
+        scan.found.connect(self.ports_seen)
+        def finished(): self.polling = None; scan.deleteLater()
+        scan.finished.connect(finished)
+        scan.start()
+
+    def ports_seen(self, ports):
+        """React to plugged and unplugged cables. Changes seen mid-operation are handled once it ends."""
+        present = {port.device for port in ports}
+        for active in (self.attempt, self.probe):
+            if active and active.port not in present: active.transport.cancel()
+        if self.busy or self.closing or QApplication.activeModalWidget(): return
+        added, removed = self.auto.update(ports)
+        if added or removed: self.fill_sources(ports)
+        if any(port.device == self.live_port for port in removed): self.disconnected(f"{self.live_port} was unplugged.")
+        elif removed and self.device is None: self.connection_activity.end("Console cable unplugged. Plug one in to connect.")
+        self.try_next()
+
+    def fill_sources(self, ports):
+        from .inventory import DeviceProfile
+        selected = self.source.currentData()
+        profiles = [(self.source.itemText(i), self.source.itemData(i)) for i in range(self.source.count()) if isinstance(self.source.itemData(i), DeviceProfile)]
+        self.source.clear()
+        self.source.addItem("Select a COM port" if ports else "No COM ports detected", None)
+        for port in ports: self.source.addItem(f"{port.device} — {port.description}", port.device)
+        for title, profile in profiles: self.source.addItem(title, profile)
+        index = self.source.findData(selected) if selected is not None else -1
+        self.source.setCurrentIndex(max(index, 0))
+
+    def new_transport(self, port, baud, timeout=30):
+        key = self.auto.ports[port].key if port in self.auto.ports else port
+        transport = SerialTransport(port, baud, timeout=timeout, preferred=self.store.setting("bauds", {}).get(key),
+                                    login=lambda request: self.broker.ask(request, transport.stopped.is_set))
+        return transport
+
+    def try_next(self):
+        """Look for a device on the next waiting port without blocking the controls."""
+        if not self.auto_check.isChecked() or self.busy or self.probe or self.closing or self.device or self.changes.ports or self.changes.vlans: return
+        port = self.auto.next_port(time.monotonic())
+        if port is None: return
+        transport = self.new_transport(port.device, None)
+        probe = self.probe = SimpleNamespace(port=port.device, transport=transport, task=Task(transport.find))
+        self.connection_activity.text.setText(f"Looking for a device on {port.device}…")
+        def done(_, error):
+            if self.probe is not probe: transport.close(); return
+            self.probe = None
+            if error is None and not self.busy and not self.closing:
+                self.source.setCurrentIndex(self.source.findData(port.device))
+                self.platform.setCurrentIndex(0)
+                self.begin_attempt(port.device, transport, "auto", True)
+                return
+            transport.close()
+            if transport.stopped.is_set() or error is None: return
+            self.auto.silent(port.device, time.monotonic())
+            self.connection_activity.text.setText(f"No device answering on {port.device} yet. Checking again every 15 seconds." if transport.no_reply else f"{error} Trying again every 15 seconds.")
+        probe.task.done.connect(done)
+        self.start_background(probe.task)
+
+    def start_background(self, task):
+        self.workers.append(task)
+        def finished(): self.workers.remove(task); task.deleteLater()
+        task.finished.connect(finished)
+        task.start()
+
+    def stop_probe(self):
+        """Release the port before the user opens it."""
+        if self.probe:
+            probe, self.probe = self.probe, None
+            probe.transport.cancel(); probe.task.wait(3500); probe.transport.close()
+
+    def begin_attempt(self, port, transport, driver_id, automatic):
+        if self.service: self.service.transport.close()
+        self.live_port = None
+        self.broker.reset()
+        self.attempt = SimpleNamespace(port=port, transport=transport, automatic=automatic)
+        self.service = Service(transport, self.store, driver_id=driver_id)
+        self.session.setText("CONNECTING")
+        self.run(f"Connecting to {port}…", self.service.connect, self.discovered)
+
+    def cancel_attempt(self):
+        if self.attempt: self.connect_button.setEnabled(False); self.attempt.transport.cancel()
+
+    def disconnected(self, reason):
+        """End the session, keeping staged changes for the same device."""
+        port, self.live_port = self.live_port, None
+        if self.service: self.service.transport.close()
+        if self.identity and (self.changes.ports or self.changes.vlans): self.parked = (self.identity, self.changes)
+        self.service = self.device = self.identity = None
+        self.changes = ChangeSet()
+        if port: self.auto.release(port)
+        self.session.setText("OFFLINE")
+        self.chassis.setText("FRONT PANEL  /  no device")
+        self.metrics.setText("Plug in a console cable, or select a COM port and connect")
+        self.inventory.clear()
+        self.render_ports()
+        self.pending.setText("No staged changes")
+        kept = " Staged changes are kept until it returns." if self.parked else ""
+        self.connection_activity.end(reason + kept); self.status.setText(reason + kept)
+        self.update_controls()
+
+    def disconnect_device(self):
+        if self.busy or not self.service: return
+        port = self.live_port
+        self.disconnected("Disconnected. Click Connect to return.")
+        if port: self.auto.hold(port)
+
+    def device_identity(self, device):
+        return device.driver_id, device.hostname, device.model, get_driver(device.driver_id).normalize_config(device.running)
+
+    def restore_parked(self):
+        """Staged changes return only to a device whose identity and configuration are unchanged."""
+        if not self.parked or self.parked[0][:3] != self.identity[:3]: return ""
+        (identity, changes), self.parked = self.parked, None
+        if identity != self.identity: return " Earlier staged changes were dropped because the configuration has changed."
+        self.changes = changes
+        return " Your staged changes were restored."
+
+    def check_link(self):
+        """Notice a cable moved to another device. Stops when unused so the device can log itself out."""
+        if self.link_check or self.busy or self.closing or not self.live_port or not self.device or time.monotonic() - self.last_activity > 600: return
+        service = self.service
+        task = self.link_check = Task(service.transport.alive)
+        def done(alive, _):
+            self.link_check = None
+            if not alive and self.service is service and not self.busy and not QApplication.activeModalWidget():
+                self.disconnected("The device stopped answering, or the cable was moved.")
+        task.done.connect(done)
+        self.start_background(task)
+
+    def auto_toggled(self, on):
+        self.store.set_setting("auto_connect", on)
+        if not on: self.stop_probe()
+        self.connection_activity.text.setText("Automatic connection is on. Plug in a console cable." if on else "Automatic connection is off.")
+
+    def toggle_ignore(self):
+        port = self.auto.ports.get(self.source.currentData()) if isinstance(self.source.currentData(), str) else None
+        if port is None: return
+        ignoring = port.key not in self.auto.ignored
+        self.auto.ignore(port.key, ignoring)
+        self.store.set_setting("ignored_ports", sorted(self.auto.ignored))
+        if ignoring and self.probe and self.probe.port == port.device: self.stop_probe()
+        self.connection_activity.text.setText(f"{port.device} will {'no longer' if ignoring else 'now'} be tried automatically.")
+        self.update_controls()
+
+    def show_terminal(self, port, baud, notice):
+        if self.closing: return
+        if self.busy:
+            QTimer.singleShot(50, lambda: self.show_terminal(port, baud, notice))
+            return
+        from .terminal import TerminalDialog
+        TerminalDialog(port, baud, self, notice).exec()
+        self.connection_activity.end("Console closed. Click Connect when the device is ready.")
 
     def scan_ports(self):
         if self.busy: return
         self.busy = True
-        selected = self.source.currentData()
-        from .inventory import DeviceProfile
-        profiles = [(self.source.itemText(i), self.source.itemData(i)) for i in range(self.source.count()) if isinstance(self.source.itemData(i), DeviceProfile)]
         self.connection_activity.begin("Scanning for serial ports…")
         self.scan_button.setText("Scanning…")
         self.update_controls()
         scan = PortScan(); self.workers.append(scan)
         def found(ports):
-            self.source.clear()
-            self.source.addItem("Select a COM port" if ports else "No COM ports detected", None)
-            for device, description in ports: self.source.addItem(f"{device} — {description}", device)
-            for title, profile in profiles: self.source.addItem(title, profile)
-            index = self.source.findData(selected) if selected is not None else -1
-            self.source.setCurrentIndex(index if index >= 0 else 0)
-            message = (f"Found {len(ports)} COM port(s). Select a port and baud rate, then connect." if ports else "No COM ports detected. Check the console cable and USB serial driver in Windows Device Manager, then Rescan.")
+            self.fill_sources(ports)
+            # While the poll timer runs it owns plug and unplug events.
+            if not self.poll_timer.isActive(): self.auto.update(ports)
+            message = (f"Found {len(ports)} COM port(s). Select a port, then connect." if ports else "No COM ports detected. Check the console cable and USB serial driver in Windows Device Manager, then Rescan.")
             self.connection_activity.end(message)
         def failed(message):
-            self.source.clear(); self.source.addItem("Port scan failed", None)
-            for title, profile in profiles: self.source.addItem(title, profile)
+            self.fill_sources([]); self.source.setItemText(0, "Port scan failed")
             self.connection_activity.end("Port scan failed: " + message + ". Check Windows Device Manager and retry Rescan.")
         scan.found.connect(found); scan.failed.connect(failed)
         scan.finished.connect(lambda: self.scan_button.setText("Rescan"))
@@ -416,6 +590,7 @@ class Window(QMainWindow):
     def run(self, text, operation, callback):
         if self.busy: return
         self.busy = True
+        self.last_activity = time.monotonic()
         self.status.setText(text)
         self.connection_activity.begin(text)
         self.update_controls()
@@ -434,8 +609,40 @@ class Window(QMainWindow):
         self.busy = False
         self.connection_activity.end()
         self.update_controls()
+        if self.closing: QTimer.singleShot(0, self.close)
+
+    def attempt_failed(self, message):
+        """A serial connection attempt ended without a session. Returns True if fully handled quietly."""
+        attempt, self.attempt = self.attempt, None
+        transport, service = attempt.transport, self.service
+        self.service = self.device = None
+        self.changes = ChangeSet()
+        self.session.setText("OFFLINE")
+        if transport.hostname:
+            problem = self.broker.connected(transport.hostname)
+            if problem: message += " " + problem
+        self.auto.hold(attempt.port)
+        if transport.stopped.is_set() or message.startswith("Login cancelled"):
+            self.connection_activity.end("Connection cancelled. Click Connect to try again."); self.status.setText("Connection cancelled.")
+            return True
+        unknown = transport.hostname and service.driver is None
+        if transport.console_required or unknown:
+            if unknown: message = f"{transport.hostname} answered, but its system is not supported for visual editing yet. You can use it here as a live terminal."
+            self.transcript.appendPlainText(message)
+            self.connection_activity.end(message); self.status.setText(message)
+            QTimer.singleShot(0, lambda: self.show_terminal(attempt.port, transport.baud, message))
+            return True
+        if attempt.automatic:
+            self.transcript.appendPlainText("ERROR: " + message)
+            if transport.no_reply: self.auto.release(attempt.port); self.auto.silent(attempt.port, time.monotonic())
+            self.connection_activity.end(f"Could not finish connecting to {attempt.port}: {message} " + ("Trying again every 15 seconds." if transport.no_reply else "Click Connect to try again."))
+            self.status.setText("Not connected.")
+            return True
+        return False
 
     def failure(self, message):
+        if self.attempt and self.attempt_failed(message): return
+        if self.live_port: self.auto.hold(self.live_port)
         self.connection_activity.end("Failed: " + message + " Check the port, baud rate and console login in Raw console, then reconnect.")
         self.status.setText("Operation failed — inspect console and refresh before editing.")
         self.transcript.appendPlainText("ERROR: " + message)
@@ -449,7 +656,13 @@ class Window(QMainWindow):
         available = self.device is not None and not self.busy
         for widget in (self.source, self.baud, self.platform, self.scan_button, self.connect_button, self.terminal_button): widget.setEnabled(not self.busy)
         valid_source = self.source.currentData() is not None or self.allow_simulation
-        self.connect_button.setEnabled(not self.busy and valid_source)
+        cancellable = self.busy and self.attempt is not None and not self.attempt.transport.stopped.is_set()
+        self.connect_button.setText("Cancel" if self.busy and self.attempt else "Connect")
+        self.connect_button.setEnabled(cancellable or (not self.busy and valid_source))
+        self.disconnect_button.setEnabled(self.service is not None and not self.busy)
+        port = self.auto.ports.get(self.source.currentData()) if isinstance(self.source.currentData(), str) else None
+        self.ignore_button.setEnabled(port is not None and not self.busy)
+        self.ignore_button.setText("Stop ignoring" if port and port.key in self.auto.ignored else "Ignore port")
         self.terminal_button.setEnabled(not self.busy and self.source.currentData() is not None)
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
         for widget in (self.ports, self.view, self.search, self.vlan_button, self.wizard_button): widget.setEnabled(available)
@@ -460,7 +673,8 @@ class Window(QMainWindow):
         self.raw.setEnabled(self.service is not None and not self.busy)
 
     def connect_device(self):
-        if self.busy: return
+        if self.busy: self.cancel_attempt(); return
+        self.stop_probe()
         if self.source.currentData() is None and not self.allow_simulation:
             self.connection_activity.text.setText("Select a detected COM port first. If none are listed, check the cable and driver, then Rescan.")
             return
@@ -487,7 +701,7 @@ class Window(QMainWindow):
             except (ValueError, KeyError) as error:
                 QMessageBox.warning(self, "Invalid SSH connection", str(error))
                 return
-        elif port: transport = SerialTransport(port, int(self.baud.currentText()), timeout=60 if driver_id == "juniper_junos" else 30)
+        elif port: transport = self.new_transport(port, self.selected_baud(), 60 if driver_id == "juniper_junos" else 30)
         elif driver_id in ("auto", "cisco_ios"): transport = DemoTransport()
         else:
             from .vendor_demo import VendorDemoTransport
@@ -495,8 +709,16 @@ class Window(QMainWindow):
         if self.service: self.service.transport.close()
         self.device = None
         self.changes = ChangeSet()
+        self.live_port = None
+        if isinstance(port, str) and hasattr(transport, "cancel"):
+            self.auto.release(port)
+            self.begin_attempt(port, transport, driver_id, False)
+            return
         self.service = Service(transport, self.store, driver_id=driver_id)
         self.run("Connecting and discovering device…", self.service.connect, self.discovered)
+
+    def selected_baud(self):
+        return None if self.baud.currentText() == "Auto" else int(self.baud.currentText())
 
     def open_terminal(self):
         port = self.source.currentData()
@@ -508,23 +730,34 @@ class Window(QMainWindow):
             QMessageBox.information(self, "Raw console", "Select a physical COM port first. Check the cable and driver, then Rescan if none are listed.")
             return
         if QMessageBox.question(self, "Open manual console", "Open an unrestricted console on " + port + "?\nThis ends the managed session and discards staged changes. Manual edits bypass deployment review and verification.") != QMessageBox.StandardButton.Yes: return
+        self.stop_probe(); self.auto.hold(port)
         if self.service: self.service.transport.close()
-        self.service = None
+        self.service = self.live_port = None
         self.device = None
         self.changes = ChangeSet()
         self.ports.clear()
         self.session.setText("MANUAL CONSOLE")
         self.update_controls()
         from .terminal import TerminalDialog
-        TerminalDialog(port, int(self.baud.currentText()), self).exec()
+        key = self.auto.ports[port].key if port in self.auto.ports else port
+        TerminalDialog(port, self.selected_baud() or self.store.setting("bauds", {}).get(key, 9600), self).exec()
         self.session.setText("OFFLINE — RECONNECT")
         self.metrics.setText("Manual console closed. Connect to rediscover device state.")
         self.pending.setText("No staged changes")
         self.details.clear()
 
     def discovered(self, device):
-        self.connection_activity.end("Ready — " + device.hostname + ". Discovery completed; select ports to configure.")
         self.device = device
+        self.identity, note = self.device_identity(device), ""
+        if self.attempt:
+            attempt, self.attempt = self.attempt, None
+            self.live_port = attempt.port
+            key = self.auto.ports[attempt.port].key if attempt.port in self.auto.ports else attempt.port
+            self.store.set_setting("bauds", self.store.setting("bauds", {}) | {key: attempt.transport.baud})
+            note = self.restore_parked()
+            problem = self.broker.connected(device.hostname)
+            if problem: note += " " + problem
+        self.connection_activity.end("Ready — " + device.hostname + ". Discovery completed; select ports to configure." + note)
         self.session.setText("SIMULATED SESSION" if self.service.transport.simulated else "LIVE SESSION")
         up = sum(port.status == "connected" for port in device.ports.values())
         self.metrics.setText(f"{device.hostname}   /   {device.model}   /   {device.version}    •    {up}/{len(device.ports)} linked    •    {len(device.vlans)} VLANs")
@@ -748,11 +981,19 @@ class Window(QMainWindow):
         self.history.setPlainText(f"Local data: {self.store.root}\nBackups contain device configuration, which may include secrets. Protect this folder.\n\n" + "\n\n".join(f"{date}  •  {host}  •  {status}\n{path}" for date, host, status, path in self.store.history()))
 
     def closeEvent(self, event):
+        self.poll_timer.stop(); self.link_timer.stop()
+        if self.busy and self.attempt:
+            self.closing = True; self.cancel_attempt(); event.ignore()
+            return
+        self.stop_probe()
         if self.busy or self.provisioning.busy or self.firewall_api.busy:
             QMessageBox.information(self, "Operation in progress", "Wait for the active console operation to finish before closing.")
             event.ignore()
         else:
             if self.service: self.service.transport.close()
+            self.closing = True
+            for thread in (self.polling, self.link_check):
+                if thread: thread.wait(5000)
             self.provisioning.shutdown()
             if self.firewall_api.service:
                 try: self.firewall_api.service.close()
@@ -781,7 +1022,7 @@ def main():
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
     data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "VisualSwitchConfigurator"
-    window = Window(Store(data))
+    window = Window(Store(data), auto_connect=True)
     window.show()
     sys.exit(app.exec())
 

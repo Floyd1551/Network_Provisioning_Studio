@@ -22,6 +22,7 @@ class LoginRequest:
     hostname: str = ""
     asks_username: bool = False
     error: str = ""
+    expired: bool = False
 
 
 @dataclass(repr=False)
@@ -61,7 +62,7 @@ class SerialTransport:
         """baud=None finds the speed. login(LoginRequest) returns a Login, or None when the user cancels."""
         self.port, self.baud, self.timeout = port, baud, timeout
         self.login, self.preferred = login, preferred
-        self.serial = None
+        self.serial = self.found = None
         self.hostname = None
         self.prompt_style = "hash"
         self.allow_paging = False
@@ -73,21 +74,37 @@ class SerialTransport:
 
     def _progress(self, text): getattr(self, "progress", lambda message: None)(text)
 
-    def connect(self):
+    def _open(self):
         import serial
-        self.serial = serial.Serial(self.port, self.baud or 9600, timeout=0.1, write_timeout=3,
-                                    bytesize=8, parity="N", stopbits=1, xonxoff=False, rtscts=False)
         try:
-            data, booting = b"", False
-            if self.baud is None:
-                found = detect_baud(self.serial, self.preferred, self._progress, self.stopped.is_set)
-                if found is None:
-                    self.no_reply = True
-                    raise TimeoutError(f"No device answered on {self.port} at any common speed. Check that the device is on and the console cable is seated.")
-                self.baud, data, booting = found.baud, found.data, not found.prompted
-                self._progress(f"[stage] Console found at {self.baud} baud.")
-            else: self._progress("[stage] Waiting for console prompt…")
-            self._establish(data, booting)
+            self.serial = serial.Serial(self.port, self.baud or 9600, timeout=0.1, write_timeout=3,
+                                        bytesize=8, parity="N", stopbits=1, xonxoff=False, rtscts=False)
+        except OSError as error:
+            if "PermissionError" in str(error) or "Access is denied" in str(error):
+                raise RuntimeError(f"{self.port} is in use by another program, such as a terminal. Close it there first.") from error
+            raise
+
+    def find(self):
+        """Open the port and find its speed, keeping it open so connect() continues from the same prompt."""
+        try:
+            self._open()
+            self.found = detect_baud(self.serial, self.preferred, self._progress, self.stopped.is_set)
+            if self.found is None:
+                self.no_reply = True
+                raise TimeoutError(f"No device answered on {self.port} at any common speed. Check that the device is on and the console cable is seated.")
+            self.baud = self.found.baud
+            self._progress(f"[stage] Console found at {self.baud} baud.")
+        except Exception:
+            self.close()
+            raise
+
+    def connect(self):
+        if self.baud is None: self.find()
+        elif self.serial is None: self._open()
+        try:
+            found, self.found = self.found, None
+            if found is None: self._progress("[stage] Waiting for console prompt…")
+            self._establish(found.data if found else b"", bool(found and not found.prompted))
         except Exception:
             self.close()
             raise
@@ -139,7 +156,7 @@ class SerialTransport:
         """Advance through login states to a privileged prompt. Never answers setup questions."""
         send = lambda text: self.serial.write(text.encode("utf-8") + b"\r")
         login, asked, gates, enabled = None, {"login": 0, "enable": 0}, 0, False
-        sent, error, hostname = None, "", ""
+        sent, error, hostname, expired = None, "", "", False
         boot_end = time.monotonic() + self.boot_limit
         if booting: self._wait_for_boot(boot_end)
         if booting or not data:
@@ -184,13 +201,13 @@ class SerialTransport:
                 send(login.password); sent = "password"; continue
             if asked[kind] >= 3: self._need_console(error + " Stopped after three attempts to avoid a lockout.")
             asked[kind] += 1
-            answer, data = self._ask(LoginRequest(kind, hostname, state == "username", error))
+            answer, data = self._ask(LoginRequest(kind, hostname, state == "username", error, expired))
             if answer is None:
                 asked[kind] -= 1
-                gates, sent, enabled = 0, None, False
+                gates, sent, enabled, expired = 0, None, False, True
                 error = "The console timed out while the form was open. Please confirm the login."
                 continue
-            error = ""
+            error, expired = "", False
             if kind == "enable": send(answer.secret); sent = "secret"
             else:
                 login = answer
@@ -201,6 +218,7 @@ class SerialTransport:
         deadline = time.monotonic() + (timeout or self.timeout)
         output = ""
         while time.monotonic() < deadline:
+            if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
             output = clean(output + self.serial.read(max(1, self.serial.in_waiting)).decode("utf-8", errors="replace"))
             if len(output) > 8_000_000: raise RuntimeError("Console response exceeds 8 MB.")
             host = re.escape(self.hostname)

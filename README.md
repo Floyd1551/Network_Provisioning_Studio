@@ -37,7 +37,15 @@ For the existing installation, close and reopen the app to load these source upd
 
 RC2 removes Demo from the connection choices. Simulated adapters remain available only to automated tests and the offline release smoke check.
 
-In **Switch workspace**, wait for the serial scan, select a COM port and baud rate, then connect. Rescan runs in the background and preserves a still-available selected port. If no ports are detected, the app explains how to check the cable and Windows serial driver. No connection is attempted without a selected endpoint.
+**Plug in a USB console cable while the app is running.** It finds the console speed, asks for a login if the device needs one, enters enable mode, identifies the system and opens it. Connecting only reads from the device.
+
+- **Logins:** type one or pick a saved one. Nothing is sent until you confirm. A login is saved only if you ask and only after it works; secrets are kept in Windows Credential Manager. The app stops after three rejected attempts.
+- **Unfamiliar devices, setup questions and unfinished configuration sessions** open in the live terminal instead. The app never answers setup questions.
+- **Silent or busy ports** are retried every 15 seconds without interrupting you. A device that is still booting is waited for.
+- **Moved or unplugged cables** end the session. Staged changes return if the same device comes back with the same configuration. The app checks the link for 10 minutes after your last operation, then stops so the device can log itself out.
+- **Disconnect** releases the port for other programs. **Ignore port** excludes one adapter, and **Connect automatically** turns the feature off. Bluetooth, built-in ports and common maker boards are never opened automatically.
+
+To connect by hand, select a port and choose **Connect**. Leave the speed on Auto, or pick one to skip detection. Automatic connection covers the switch platforms; routers and firewalls still use SSH or HTTPS.
 
 A visible activity bar and persistent stage messages report scanning, opening the connection, waiting for a console prompt, identifying the OS and reading configuration. Completed scans, successful discovery and errors remain visible. Routers/firewalls use SSH and Firewall APIs use HTTPS; both display operation feedback.
 
@@ -46,9 +54,9 @@ After discovery, select ports or use a provisioning wizard to stage changes, ins
 ## Connect a real switch
 
 - Install the USB-console adapter driver; close other programs using the COM port.
-- Select the discovered COM port and baud rate (9600 by default; 8N1, no flow control).
-- If necessary, use **Raw console** to log in and enter enable mode. Input is hidden by default for credentials. This is an unrestricted manual terminal, with Enter, Ctrl+C, Ctrl+Z and paging-space controls. It is a simple streaming console, not a full VT emulator.
-- Leave the device at its privileged `hostname#` prompt, Junos operational `user@hostname>` prompt, or EXOS command prompt. Close the raw console, select the platform (or Auto), then **Connect**. The app verifies the OS identity before disabling paging and reading configuration/status. An unknown OS is never treated as Cisco.
+- The app connects by itself (8N1, no flow control), or select the COM port and connect by hand.
+- **Raw console** is available for manual work and unfamiliar devices. Input is hidden by default for credentials. This is an unrestricted manual terminal, with Enter, Ctrl+C, Ctrl+Z and paging-space controls. It is a simple streaming console, not a full VT emulator.
+- After using the raw console, close it and choose **Connect**. The app verifies the OS identity before disabling paging and reading configuration/status. An unknown OS is never treated as Cisco.
 - Command support varies by OS family and release. This build has been tested with synthetic fixtures, simulation and scripted serial responses, **not physical switches**. The new drivers are experimental; qualify the exact model and firmware in a lab before operational deployment.
 
 ## Implemented scope
@@ -88,6 +96,9 @@ vendor_demo.py  Stateful demonstrations for the additional platforms
 service.py      Discover → preview → backup → apply → verify orchestration
 transport.py    Transport protocol, pySerial implementation, stateful simulator
 terminal.py     Exclusive raw serial console
+console_probe.py  Console speed detection
+autoconnect.py  Which port to try, and when
+logins.py       Saved logins; login_ui.py asks for them
 storage.py      SQLite profiles/history and filesystem backup journal
 provisioning/   Router/firewall models, native drivers, SSH, demos and Qt workspace
 ```

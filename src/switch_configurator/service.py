@@ -25,7 +25,7 @@ class Service:
 
     def connect(self):
         try:
-            self.log("[stage] Opening " + str(getattr(self.transport, "port", "device connection")) + (f" at {self.transport.baud} baud…" if hasattr(self.transport, "baud") else "…"))
+            self.log("[stage] Opening " + str(getattr(self.transport, "port", "device connection")) + (f" at {self.transport.baud} baud…" if getattr(self.transport, "baud", None) else "…"))
             self.transport.progress = self.log
             self.transport.connect()
             self.log("[stage] Identifying device OS…")

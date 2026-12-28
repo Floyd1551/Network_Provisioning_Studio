@@ -11,6 +11,7 @@ This status distinguishes implemented software from physical device qualificatio
 | 3 — Saved inventory and secure credentials | Implemented: searchable site/role metadata, Windows Credential Manager, switch/router SSH, switch serial and firewall HTTPS profiles. PAN-OS vsys and Check Point domain/layer/package/gateway scope can be saved. |
 | 4 — Provisioning scenarios | Existing 12 guided scenarios implemented; see PROVISIONING_WIZARD.md. |
 | 5 — Recovery | Deferred at the user's request. |
+| Auto-connect | Implemented for switch platforms over USB console cables: speed detection, login, enable, identification, retry and link checks. Tested against scripted consoles only. Next: front-panel view with neighbors and learned addresses, then routers and firewalls over the console cable. |
 | 6 — Network services | Initial coverage: IOS/IOS-XE DNS, NTP, DHCP pools, IPv6 addresses/static routes, existing SVI IPv4 and new single-interface OSPFv2; Junos DNS/NTP; RouterOS WireGuard interface/peer/route. Native review, backups and readback implemented. SVI creation, IPsec/OpenVPN, broader routing protocols and service coverage on other platforms remain future work. |
 
 Saved SSH credentials are associated with a profile. Changing its platform, host, port, username or transport without replacement credentials removes its stored credentials. Stale loaded switch endpoints must be reloaded before connecting. Passwords are not stored in the inventory database; device configuration backups may contain device secrets.
