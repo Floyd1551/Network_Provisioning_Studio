@@ -1,3 +1,4 @@
+import time
 import unittest
 from unittest.mock import patch
 from switch_configurator.transport import SerialTransport
@@ -16,7 +17,27 @@ class FakeSerial:
     def close(self): self.is_open = False
 
 
+class SlowSerial(FakeSerial):
+    def read(self, count):
+        time.sleep(.02)
+        return super().read(count)
+
+
 class SerialTests(unittest.TestCase):
+    def ready(self, chunks, timeout=.1):
+        transport = SerialTransport('COM3', timeout=timeout)
+        transport.serial, transport.hostname = SlowSerial(chunks), 'SW-01'
+        return transport
+
+    def test_long_output_continues_while_data_arrives(self):
+        chunks = [b'line %d\r\n' % n for n in range(20)] + [b'SW-01#']
+        self.assertIn('line 19', self.ready(chunks).command('show running-config'))
+
+    def test_silence_and_endless_output_still_stop(self):
+        with self.assertRaises(TimeoutError): self.ready([b'line\r\n']).command('show version')
+        transport = self.ready([b'noise\r\n'] * 1000); transport.response_limit = .2
+        with self.assertRaises(TimeoutError): transport.command('show version')
+
     def test_cisco_startup_gate_gets_one_additional_enter(self):
         class StartupSerial(FakeSerial):
             def write(self, value):

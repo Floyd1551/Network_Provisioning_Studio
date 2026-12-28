@@ -57,6 +57,7 @@ def console_state(output):
 class SerialTransport:
     simulated = False
     boot_quiet, boot_retry, boot_limit = 4, 5, 600
+    response_limit = 900
 
     def __init__(self, port, baud=9600, timeout=20, login=None, preferred=None):
         """baud=None finds the speed. login(LoginRequest) returns a Login, or None when the user cancels."""
@@ -214,12 +215,15 @@ class SerialTransport:
                 if state == "username": send(login.username); sent = "username"
                 else: send(login.password); sent = "password"
 
-    def _read_prompt(self, timeout=None):
-        deadline = time.monotonic() + (timeout or self.timeout)
+    def _read_prompt(self, limit=None):
+        """Read to the prompt. Without a limit, long output may continue while data keeps arriving."""
+        start = last = time.monotonic()
         output = ""
-        while time.monotonic() < deadline:
+        while time.monotonic() - start < (limit or self.response_limit) and time.monotonic() - last < (limit or self.timeout):
             if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
-            output = clean(output + self.serial.read(max(1, self.serial.in_waiting)).decode("utf-8", errors="replace"))
+            chunk = self.serial.read(max(1, self.serial.in_waiting))
+            if chunk: last = time.monotonic()
+            output = clean(output + chunk.decode("utf-8", errors="replace"))
             if len(output) > 8_000_000: raise RuntimeError("Console response exceeds 8 MB.")
             host = re.escape(self.hostname)
             if self.prompt_style == "junos": pattern = host + r"[>#]"
