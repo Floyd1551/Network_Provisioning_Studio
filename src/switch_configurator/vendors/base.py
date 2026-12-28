@@ -63,6 +63,7 @@ class Driver:
     interface_pattern = r"(?!)"
     persistence = "Changes affect running-config only; startup-config is not saved."
     experimental = True
+    save_command = ""  # keeps the running configuration after a reboot
     kind = "switch"
     prompt = ""  # libraries name the prompt style their family uses
     ssh = ""
@@ -82,7 +83,7 @@ class Driver:
 
     def normalize_config(self, text):
         return "\n".join(line.rstrip() for line in text.splitlines() if not re.match(
-            r"^(?:Building configuration|Current configuration|! Last configuration|! NVRAM config|!Time:|# Generated|\s*$)", line))
+            r"^(?:Building configuration|Current configuration|! Last configuration|! NVRAM config|!Time:|# Generated|ntp clock-period |\s*$)", line))
 
     def validate(self, changes, device):
         if device.driver_id != self.id: raise ValueError("Device/driver mismatch; reconnect.")
@@ -147,6 +148,8 @@ class CiscoIOS(Driver):
     capabilities = frozenset(Port("unused").config)
     interface_pattern = Device.__dataclass_fields__["interface_pattern"].default
     experimental = False
+    save_command = "write memory"
+    persistence = "Changes affect the running configuration only. Use Save to startup to keep them after a reboot."
 
     def matches(self, text):
         return super().matches(text) and not re.search(r"NX-OS|Nexus Operating", text, re.I)

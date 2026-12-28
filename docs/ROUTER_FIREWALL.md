@@ -41,6 +41,10 @@ Plug in the cable, or choose the COM port and **Connect**. The app finds the spe
 
 The **Interfaces** tab shows each port's address and link for both console and SSH sessions. AOS-CX and SonicWall show no link state.
 
+Select a port to stage an address, or **Turn on** / **Turn off**, then choose **Review staged changes**. Ports can be switched on Cisco (physical and VLAN interfaces), FortiGate (physical), Junos and RouterOS. The port's configured state is read again afterwards; the link may take longer to come up.
+
+**Save to startup** on Cisco IOS / IOS-XE sends `write memory` after you confirm. It first checks that the running configuration is the one last shown, and reports success only if the device answers `[OK]`. If the device asks for an extra confirmation, the app declines and leaves it to you.
+
 ## Workflow
 
 1. Open **Routers / firewalls**. Choose the exact OS family.
@@ -59,7 +63,7 @@ Version 0.5 adds a separate `services` draft section. Its [network service scena
 
 - IPv4 only. CIDRs must use canonical network prefixes; interface IPs must be valid host addresses. Overlapping interface subnets, duplicate route prefixes and unreachable directly connected next hops are rejected.
 - Existing routes and policy objects are not overwritten. Generated names use the `VSC_` prefix. Existing identifiers and IOS inbound ACL bindings cause a refusal instead of replacement. Policy reordering, deletion and bulk replacement are not implemented.
-- Interface address changes preserve administrative state. They do not enable a shutdown port, convert a switched port to routed mode, create VLAN subinterfaces or provision an SVI. Management can disconnect if its address or path changes.
+- Interface address changes preserve administrative state; turning a port on is a separate staged change. The app does not convert a switched port to routed mode, create VLAN subinterfaces or provision an SVI. Management can disconnect if its address or path changes.
 - **IOS:** one new rule/ACL per ingress interface in a draft. ACLs are stateless and end in implicit deny. The UI's egress interface validates topology intent, but an IOS interface ACL does not match an egress interface: it matches the destination prefix. Existing inbound ACLs are not replaced. Review this before creating a rule. Cisco ASA, FTD and Meraki are not supported by this driver.
 - **FortiOS:** standalone, NAT operation mode, VDOMs disabled, profile-based NGFW and automatic-save mode only. Central NAT, HA, FortiManager management, SD-WAN, zones, virtual/software switches, secondary addresses and nonzero VRFs are excluded or block editing. Numeric positive route/policy IDs are required. New rules are appended. The forms can enable source NAT using the outgoing interface's address on an allow policy. UTM/IPS/AV, TLS inspection, DNAT/VIPs and central SNAT are not provisioned.
 - **Junos:** existing unit-0 routed ports only. Inherited groups, interface ranges, routing instances, aggregation and unsupported interface modes are excluded. SRX policy creation requires existing, distinct security zones and global address-book use. New address/application/policy objects are created; existing policies retain precedence. Exclusive configuration locking, clean-candidate checks, an active-configuration guard under lock, `commit check`, positive `commit` acknowledgement and readback are required. Error recovery issues `rollback 0` only for a candidate this session established as clean before editing. SSH teardown does not auto-answer Netmiko's discard prompt; device-side disconnect behavior still applies. Commit-confirmed and rollback of a completed commit are not implemented.
@@ -71,7 +75,7 @@ Version 0.5 adds a separate `services` draft section. Its [network service scena
 
 | Driver | Persistence behavior |
 | --- | --- |
-| IOS / IOS-XE, AOS-CX | Running configuration; save startup configuration manually after validation |
+| IOS / IOS-XE, AOS-CX | Running configuration. On IOS, use **Save to startup** after validation; on AOS-CX, save manually |
 | FortiOS | Applied and persisted automatically in supported automatic-save mode |
 | Junos | Successful commit persists across reboot |
 | RouterOS | Each command applies and persists immediately |

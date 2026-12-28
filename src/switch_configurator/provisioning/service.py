@@ -59,6 +59,11 @@ class ProvisioningService:
             if name in snapshot.interfaces: snapshot.interfaces[name]["status"] = state
         return snapshot
 
+    def save_startup(self, snapshot):
+        from ..startup import save
+        self.log("[stage] Saving to startup configuration…")
+        return save(self, self.store, driver_id=self.driver.id, platform=self.driver.label, hostname=snapshot.hostname, running=snapshot.running, normalize=self.driver.normalize)
+
     def preview(self, intent): return self.driver.plan(copy.deepcopy(intent), self.discover())
 
     def apply(self, plan):

@@ -21,7 +21,7 @@ Open **Routers / firewalls**, select Cisco IOS/IOS-XE, Juniper Junos or MikroTik
 - DHCP uses the selected interface's static IPv4 subnet and gateway, including an address staged in the same draft. Existing pools/exclusions and interface relays block the scenario. The lease range must exclude the gateway. Other DHCP servers on the LAN are not detected.
 - OSPF rejects an existing OSPFv2 configuration. Authentication, redistribution, default route origination, multiple areas, OSPFv3 and BGP are not implemented. The new process may learn routes and affect traffic paths.
 - DNS server addresses are additive; DNS forwarding service is not enabled. NTP reachability/synchronization is not tested. Existing server identifiers are not silently reused or overwritten.
-- IOS affects running configuration; startup saving remains manual. Junos uses the existing exclusive lock, clean-candidate checks, commit check and positive commit acknowledgement.
+- IOS affects running configuration; use **Save to startup** to keep it. Junos uses the existing exclusive lock, clean-candidate checks, commit check and positive commit acknowledgement.
 - Readback verifies modeled configuration, not operational service behavior. Errors may leave partial changes. Phase 5 recovery remains deferred.
 
 ## Example: SVI plus DHCP

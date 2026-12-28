@@ -1,5 +1,6 @@
 """Synthetic fixtures and small CLI interpreters, not hardware certification."""
 import copy
+import re
 import shlex
 from .drivers import DRIVERS, ios_blocks, forti_tables
 
@@ -11,6 +12,7 @@ interface GigabitEthernet0/0
  ip address 192.0.2.2 255.255.255.0
 interface GigabitEthernet0/1
  no switchport
+ shutdown
 interface Vlan20
  no ip address
  shutdown
@@ -99,7 +101,7 @@ class Demo:
         self.driver = DRIVERS[platform]()
         self.identity, self.running = SAMPLES[platform]
         self.sent, self.context, self.table = [], None, None
-        self.candidate = None
+        self.candidate, self.off = None, set()
         if platform in ("ios_router", "aruba_routing"): self.blocks = ios_blocks(self.running)
         if platform == "fortios": self.tables = forti_tables(self.running)
 
@@ -127,7 +129,7 @@ class Demo:
                 if line.startswith("/interface wireguard add "):
                     values = dict(token.split("=", 1) for token in shlex.split(line)[3:] if "=" in token)
                     extra += '\n2 R name="' + values["name"] + '" type="wireguard"'
-            return extra
+            return re.sub(r'(?m)^(\d+) R name="([^"]+)"', lambda m: f'{m[1]} {"X" if m[2] in self.off else "R"} name="{m[2]}"', extra)
         if command in self.driver.setup: return ""
         if getattr(self.driver, "read_only", False): return "error: discovery only"
         if self.driver.id == "junos_routing":
@@ -149,6 +151,10 @@ class Demo:
             else: return "error: unsupported demo command"
             return ""
         if self.driver.id == "routeros":
+            switched = re.fullmatch(r"/interface (enable|disable) (\S+)", command)
+            if switched:
+                (self.off.discard if switched[1] == "enable" else self.off.add)(switched[2])
+                return ""
             if " add " not in command: return "failure: unsupported demo command"
             self.running += command + "\n"
             return ""
@@ -169,13 +175,15 @@ class Demo:
             self.running = "\n".join(map(self.table_text, self.tables)) + "\n"
             return ""
         if command == "configure terminal": return ""
+        if command == self.driver.save_command: return "Building configuration...\n[OK]"
         if command in ("end", "exit"): self.context = None
         elif command.startswith(("interface ", "ip access-list extended ", "ip dhcp pool ", "router ospf ")):
             self.context = command
             self.blocks.setdefault(command, [])
         elif self.context:
             lines = self.blocks[self.context]
-            if command.startswith("no ip address "):
+            if command == "no shutdown": lines[:] = [l for l in lines if l != "shutdown"]
+            elif command.startswith("no ip address "):
                 value = command[3:]
                 self.blocks[self.context] = [l for l in lines if l != value]
             else:

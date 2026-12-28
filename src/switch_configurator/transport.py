@@ -267,6 +267,10 @@ class SerialTransport:
                 # RouterOS repaints its prompt before the answer, so there it counts only once the line is quiet.
                 if self.prompt_style == "mikrotik" and chunk: continue
                 return output
+            # Older IOS asks this when startup was written by other software. The user has not agreed to it, so decline.
+            if not chunk and re.search(r"\[confirm\]\s*$", output):
+                self.serial.write(b"n")
+                raise RuntimeError("The device asked for an extra confirmation, which was declined. Finish this in Raw console: " + output.strip().splitlines()[-1])
             # Lantronix stops after a screen of text and waits for Space. Its manual does not say what it shows meanwhile.
             if self.prompt_style == "bracket" and not chunk and time.monotonic() - last >= self.page_pause and output.count("\n") - page >= 20:
                 output = re.sub(r"[^\n]*$", "", output)
@@ -380,6 +384,7 @@ class DemoTransport:
             return "\n".join(access + [f"  10    00cc.dd00.{i:04x}    DYNAMIC     Te1/1/1" for i in range(40)])
         if command == "show inventory": return 'NAME: "Switch 1", DESCR: "Demo Catalyst 9300"\nPID: C9300-24P, VID: V01, SN: SIMULATED'
         if command == "show switch": return "Switch# Role Mac Address Priority Version State\n*1 Active 0000.0000.0001 15 V01 Ready"
+        if command == "write memory": return "Building configuration...\n[OK]"
         if command in ("terminal length 0", "terminal width 511", "configure terminal"): return ""
         if command in ("end", "exit"):
             self.context = None

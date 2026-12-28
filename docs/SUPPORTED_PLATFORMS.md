@@ -34,7 +34,7 @@ The simulated connection uses Cisco IOS when Auto is selected. Choose another pl
 - AOS-CX and OS10 use additive trunk-list commands. The generated plan explicitly removes obsolete memberships before adding the requested list. OS10 requires explicit VLAN lists and limits IDs to 4093.
 - Junos and EXOS use VLAN names as configuration keys. Existing VLAN renaming and duplicate names are rejected.
 - Junos obtains an exclusive candidate lock, refuses a pre-existing dirty candidate, checks the active configuration under the lock, and requires positive `commit check` and `commit` acknowledgements. A successful commit persists across reboot. It does not use commit-confirmed or automatically undo a completed commit.
-- Other drivers affect running configuration only. Save startup configuration manually after validation if persistence is desired.
+- Other drivers affect running configuration only. On Cisco IOS / IOS-XE, choose **Save to startup** after validation; on other platforms, save manually if persistence is desired.
 - Mode and membership changes may affect related fields even when those fields were not separately checked. Inspect the exact native CLI in the review dialog before applying.
 
 ## Qualification limits

@@ -38,7 +38,7 @@ class EntryDialog(QDialog):
         self.resize(620, 440)
         layout = QVBoxLayout(self)
         notes = {
-            "interfaces": "Set a static IPv4 address on an existing routed interface. This can disconnect management. Interface state is preserved.",
+            "interfaces": "Set a static IPv4 address on an existing routed interface. This can disconnect management. This does not turn the port on.",
             "routes": "Add an IPv4 static route. Existing prefixes are not replaced. The next hop must be directly reachable through the selected interface.",
             "policies": "Add an explicit traffic rule. Existing policies are not replaced. Rule precedence and stateful/stateless behavior depend on the platform; inspect the review warnings.",
             "nat": "Add a RouterOS source masquerade rule. This does not add a permit rule. Existing NAT rules retain their order.",
@@ -107,6 +107,7 @@ class ProvisioningPane(QWidget):
         self.connect_button = QPushButton("Connect router / firewall")
         self.connect_button.clicked.connect(self.connect_device); row.addWidget(self.connect_button)
         self.refresh_button = QPushButton("Refresh discovery"); self.refresh_button.clicked.connect(self.refresh); row.addWidget(self.refresh_button)
+        self.startup_button = QPushButton("Save to startup…"); self.startup_button.clicked.connect(self.save_startup); row.addWidget(self.startup_button)
         layout.addLayout(row)
         self.credentials = QWidget(); form = QFormLayout(self.credentials)
         hostrow = QHBoxLayout()
@@ -132,9 +133,14 @@ class ProvisioningPane(QWidget):
         tabs = self.sections = QTabWidget(); layout.addWidget(tabs, 1)
         ports = QWidget(); column = QVBoxLayout(ports)
         self.tiles = PortTiles(); column.addWidget(self.tiles)
-        self.address_button = QPushButton("Set address on selected interface…"); column.addWidget(self.address_button)
+        portrow = QHBoxLayout(); column.addLayout(portrow)
+        self.address_button = QPushButton("Set address…"); self.on_button = QPushButton("Turn on"); self.off_button = QPushButton("Turn off")
+        self.quick_review = QPushButton("Review provisioning…"); self.quick_review.setObjectName("primary")
+        for b in (self.address_button, self.on_button, self.off_button, self.quick_review): portrow.addWidget(b)
+        self.on_button.clicked.connect(lambda: self.stage_port("on")); self.off_button.clicked.connect(lambda: self.stage_port("off"))
+        self.quick_review.clicked.connect(lambda: self.preview())
         self.address_button.clicked.connect(lambda: self.add_entry("interfaces", self.tiles.chosen()))
-        self.tiles.itemSelectionChanged.connect(lambda: self.address_button.setEnabled(self.can_address()))
+        self.tiles.itemSelectionChanged.connect(self.port_buttons)
         tabs.addTab(ports, "Interfaces")
         editor = QWidget(); work = QVBoxLayout(editor)
         self.capability_label = QLabel(); self.capability_label.setWordWrap(True); work.addWidget(self.capability_label)
@@ -178,6 +184,26 @@ class ProvisioningPane(QWidget):
         port = self.snapshot.interfaces.get(self.tiles.chosen()) if self.snapshot else None
         return bool(port and port["editable"] and not self.busy and "interfaces" in self.service.driver.capabilities)
 
+    def port_buttons(self):
+        port = self.snapshot.interfaces.get(self.tiles.chosen(), {}) if self.snapshot else {}
+        state = port.get("enabled") if not self.busy else None
+        self.address_button.setEnabled(self.can_address())
+        self.on_button.setEnabled(state is False); self.off_button.setEnabled(state is True)
+
+    def stage_port(self, state):
+        import copy
+        intent, name = copy.deepcopy(self.intent), self.tiles.chosen()
+        intent.ports = [row for row in intent.ports if row["name"] != name] + [dict(name=name, state=state)]
+        try: self.service.driver.plan(intent, self.snapshot)
+        except ValueError as e: QMessageBox.warning(self, "Invalid draft", str(e)); return
+        self.intent = intent; self.update_controls()
+
+    def save_startup(self):
+        snapshot, command = self.snapshot, self.service.driver.save_command
+        if QMessageBox.question(self, "Save to startup", f"Send this command to {snapshot.hostname}?\n\n{command}\n\nEverything now running replaces the startup configuration, including changes made outside this app.") != QMessageBox.StandardButton.Yes: return
+        def saved(path): self.status.setText(f"Saved to startup on {snapshot.hostname}. The configuration will survive a reboot.")
+        self.run(lambda: self.service.save_startup(snapshot), saved)
+
     def set_link(self, ident, mode):
         """Show which device is open without triggering the reactions meant for the user's own choices."""
         for box in (self.platform, self.mode): box.blockSignals(True)
@@ -210,14 +236,17 @@ class ProvisioningPane(QWidget):
         connected = self.snapshot is not None and not self.busy and self.service is not None and self.service.transport.simulated == (self.mode.currentText() == "Demo")
         self.credentials.setVisible(self.mode.currentText() == "SSH")
         for w in (self.platform, self.mode, self.credentials, self.connect_button): w.setEnabled(not self.busy and not self.on_console)
-        self.address_button.setEnabled(self.can_address())
+        self.port_buttons()
+        self.startup_button.setEnabled(connected and bool(driver.save_command))
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
         self.backup_button.setEnabled(connected)
         self.wizard_button.setEnabled(connected and bool(driver.capabilities))
         for kind, b in self.add_buttons.items(): b.setEnabled(connected and kind in driver.capabilities)
         for b in (self.load_button, self.clear_button, self.save_button, self.remove_button): b.setEnabled(not self.busy)
         self.review_button.setEnabled(connected and bool(driver.capabilities) and any(self.intent.to_dict().values()))
-        names = {"interfaces": "Interface IPv4", "routes": "Static routes", "policies": "Traffic rules", "nat": "Source NAT", "services": "Network services"}
+        count = sum(map(len, self.intent.to_dict().values()))
+        self.quick_review.setEnabled(self.review_button.isEnabled()); self.quick_review.setText(f"Review {count} staged change{'s' * (count != 1)}…" if count else "Review provisioning…")
+        names = {"ports": "Ports on/off", "interfaces": "Interface IPv4", "routes": "Static routes", "policies": "Traffic rules", "nat": "Source NAT", "services": "Network services"}
         capabilities = " • ".join(names[k] for k in driver.capabilities) or "Discovery and configuration export only; policy deployment is not implemented"
         if driver.id == "fortios": capabilities += " • Optional source NAT on allow policies"
         self.capability_label.setText("Available: " + capabilities + "\n" + driver.persistence)
@@ -225,6 +254,7 @@ class ProvisioningPane(QWidget):
         for kind, rows in self.intent.to_dict().items():
             for row in rows:
                 if kind == "interfaces": details = "Set address to " + row["address"] + " (preserve interface state)"
+                elif kind == "ports": details = "Turn " + row["state"]
                 elif kind == "routes": details = row["destination"] + " via " + row["gateway"] + " on " + row["interface"]
                 elif kind == "policies":
                     details = f"{row['action'].upper()} {row['protocol'].upper()} {row['port'] or 'any port'} • {row['source']} ({row['in_interface']}) → {row['destination']} ({row['out_interface']})"
@@ -302,7 +332,6 @@ class ProvisioningPane(QWidget):
         except ValueError as e:
             QMessageBox.warning(self, "Invalid draft", str(e)); return
         self.intent = intent; self.update_controls()
-        if name: self.sections.setCurrentIndex(1)  # the draft, where it is reviewed
 
     def open_wizard(self):
         if self.busy or not self.snapshot: return
@@ -370,7 +399,7 @@ class ProvisioningPane(QWidget):
     def applied(self, result):
         snapshot, path = result
         self.intent = Intent(); self.discovered(snapshot)
-        self.status.setText("Configuration readback verified. Traffic/connectivity not tested. Backup: " + str(path))
+        self.status.setText("Configuration readback verified. Traffic/connectivity not tested. " + ("Not saved to startup yet. " if self.service.driver.save_command else "") + "Backup: " + str(path))
 
     def shutdown(self):
         if self.service: self.service.transport.close()

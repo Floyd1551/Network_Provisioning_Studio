@@ -170,6 +170,11 @@ class Service:
         finally:
             self.log = original_log
 
+    def save_startup(self, device):
+        from .startup import save
+        self.log("[stage] Saving to startup configuration…")
+        return save(self, self.store, driver_id=device.driver_id, platform=device.platform, hostname=device.hostname, running=device.running, normalize=self.driver.normalize_config)
+
     def details(self, device, title, keys):
         """Read the settings of selected entries that the first discovery left out."""
         table = next(t for t in device.layout if t.title == title)

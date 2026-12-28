@@ -369,7 +369,8 @@ class Window(QMainWindow):
         self.vlan_button = button("Create / rename VLAN…", self.create_vlan)
         self.clear_button = button("Discard staged", self.clear_changes)
         self.preview_button = button("Review and apply…", self.preview_changes, True)
-        for widget in (self.vlan_button, self.clear_button, self.preview_button): staged.addWidget(widget)
+        self.startup_button = button("Save to startup…", self.save_startup)
+        for widget in (self.vlan_button, self.startup_button, self.clear_button, self.preview_button): staged.addWidget(widget)
         work.addLayout(staged)
         from .equipment_ui import EquipmentView
         self.equipment = EquipmentView()
@@ -730,6 +731,7 @@ class Window(QMainWindow):
         for widget in (self.ports, self.view, self.search): widget.setEnabled(available or (self.device is not None and self.reading))
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
         self.preview_button.setEnabled(available and bool(self.changes.ports or self.changes.vlans))
+        self.startup_button.setEnabled(available and self.service is not None and self.service.driver is not None and bool(self.service.driver.save_command))
         self.clear_button.setEnabled(not self.busy and bool(self.changes.ports or self.changes.vlans))
         self.send_button.setEnabled(self.service is not None and not self.busy and not router)
         self.raw.setEnabled(self.service is not None and not self.busy and not router)
@@ -1135,7 +1137,15 @@ class Window(QMainWindow):
         self.changes = ChangeSet()
         self.discovered(device)
         self.update_history()
-        self.status.setText(f"Configuration verified. {'Warning: ' + ', '.join(warnings) if warnings else ''} Backups: {path}")
+        self.status.setText(f"Configuration verified. {'Warning: ' + ', '.join(warnings) if warnings else ''}{'Not saved to startup yet. ' if self.service.driver.save_command else ''}Backups: {path}")
+
+    def save_startup(self):
+        device, command = self.device, self.service.driver.save_command
+        if QMessageBox.question(self, "Save to startup", f"Send this command to {device.hostname}?\n\n{command}\n\nEverything now running replaces the startup configuration, including changes made outside this app. Staged changes that are not applied yet are not included.") != QMessageBox.StandardButton.Yes: return
+        def saved(path):
+            self.update_history(); self.connection_activity.end(self.ready_text)
+            self.status.setText(f"Saved to startup on {device.hostname}. The configuration will survive a reboot.")
+        self.run("Saving to startup configuration…", lambda: self.service.save_startup(device), saved)
 
     def raw_command(self):
         if self.busy or not self.service: return

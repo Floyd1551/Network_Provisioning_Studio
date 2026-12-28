@@ -196,6 +196,7 @@ def summarize(kind, result):
         for name, fields in result.ports.items(): lines.append(name + ": " + "; ".join(f"{k.replace('_', ' ')} = {v}" for k, v in fields.items()))
     else:
         for row in result.interfaces: lines.append(f"Address {row['name']}: {row['address']}")
+        for row in result.ports: lines.append(f"Turn {row['state']} {row['name']}")
         for row in result.routes: lines.append(f"Route {row['destination']} via {row['gateway']} on {row['interface']}")
         for row in result.policies:
             line = f"{row['action'].upper()} {row['protocol'].upper()} {row['port'] or 'any port'}: {row['source']} ({row['in_interface']}) → {row['destination']} ({row['out_interface']})"

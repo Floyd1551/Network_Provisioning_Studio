@@ -68,6 +68,8 @@ class Driver:
     status_command = ""
     status_pattern = ""  # name, then link state
     model_pattern = ""
+    save_command = ""
+    closing = 0  # commands that end every plan, such as commit
 
     def read_console(self, execute): return execute(self.running_command)
 
@@ -79,7 +81,7 @@ class Driver:
 
     def normalize(self, text):
         return "\n".join(line.rstrip() for line in text.splitlines()
-                         if line.strip() and not re.match(r"^(?:#|Building configuration|Current configuration|! Last configuration|! NVRAM)", line))
+                         if line.strip() and not re.match(r"^(?:#|Building configuration|Current configuration|! Last configuration|! NVRAM|ntp clock-period )", line))
 
     def error(self, text):
         return bool(re.search(r"(?im)^(?:%\s*(?:Invalid|Error|Incomplete|Ambiguous)|(?:error|failure|syntax error|bad command name|expected end of command|command parse error|command fail|value parse error|entry not found|input does not match|not enough permissions|permission denied)\b)", text))
@@ -98,6 +100,10 @@ class Driver:
             for key in ("interface", "in_interface", "out_interface"):
                 if key in row and (row[key] not in snapshot.interfaces or not snapshot.interfaces[row[key]]["editable"]):
                     raise ValueError(f"{row[key]}: unsupported or undiscovered routed interface.")
+        for row in intent.ports:
+            now = snapshot.interfaces.get(row["name"], {}).get("enabled")
+            if now is None: raise ValueError(f"{row['name']}: this port cannot be turned on or off here.")
+            if now == (row["state"] == "on"): raise ValueError(f"{row['name']} is already {row['state']}.")
         networks = {}
         updates = {r["name"]: r["address"] for r in intent.interfaces}
         for name, item in snapshot.interfaces.items():
@@ -118,6 +124,10 @@ class Driver:
     def plan(self, intent, snapshot):
         self.preflight(intent, snapshot)
         commands, expected = self.build(intent, snapshot)
+        if intent.ports:
+            end = len(commands) - self.closing
+            commands[end:end] = [line for row in intent.ports for line in self.switch_port(row["name"], row["state"] == "on")]
+            expected["ports"] = {row["name"]: row["state"] == "on" for row in intent.ports}
         if intent.services:
             from .network_services import build, build_junos, build_routeros
             if self.id == "routeros":
@@ -136,6 +146,7 @@ class Driver:
                 expected["service_lines"] = service_expected
         warnings = ["Experimental driver: synthetic tests only; no physical hardware qualification.",
                     "Changes can interrupt management and traffic. No automatic rollback or connectivity guarantee."]
+        if any(row["state"] == "off" for row in intent.ports): warnings.append("Turning a port off cuts everything that uses it, including remote management.")
         if intent.policies: warnings += self.policy_warnings
         if intent.nat: warnings.append("Source NAT is appended after existing NAT rules; earlier rules may take precedence.")
         if intent.services:
@@ -150,8 +161,10 @@ class Driver:
         for name, expected in plan.expected.get("interfaces", {}).items():
             if after.interfaces.get(name, {}).get("address") != expected or not after.interfaces.get(name, {}).get("editable"):
                 errors.append(f"Interface {name}: standalone IPv4 address not confirmed")
+        for name, on in plan.expected.get("ports", {}).items():
+            if after.interfaces.get(name, {}).get("enabled") != on: errors.append(f"Port {name}: not confirmed {'on' if on else 'off'}")
         for section, entries in plan.expected.items():
-            if section == "interfaces": continue
+            if section in ("interfaces", "ports"): continue
             actual = after.facts.get(section, {})
             for key, wanted in entries.items():
                 found = actual.get(key)
@@ -167,6 +180,10 @@ class IOSRouter(Driver):
     status_command = "show ip interface brief"
     status_pattern = r"(?m)^(\S+)\s+\S+\s+(?:YES|NO)\s+\S+\s+((?:administratively down|up|down)\s+(?:up|down))"
     model_pattern = r"(?im)^\s*cisco\s+(\S+)[^\n]*(?:processor|bytes of memory)"
+    capabilities += ("ports",)
+    closing, save_command = 1, "write memory"
+    persistence = "Running configuration only. Use Save to startup to keep changes after a reboot."
+    def switch_port(self, name, on): return ["interface " + name, "no shutdown" if on else "shutdown", "exit"]
     policy_warnings = ["IOS ACLs are stateless, not a stateful firewall. Each new ACL is attached inbound and ends in implicit deny.",
                        "The egress interface is validated for planning but IOS interface ACLs do not match egress; the rule matches the specified destination prefix."]
 
@@ -188,6 +205,7 @@ class IOSRouter(Driver):
                 unsupported |= any(l.startswith("ip address") and not re.fullmatch(r"ip address \S+ \S+", l) for l in lines)
                 physical = bool(re.fullmatch(r"(?:GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet)\d+(?:/\d+){0,2}", name))
                 ports[name] = dict(address=cidr, editable=physical and not unsupported and (bool(ip) or "no switchport" in lines or router and "no ip address" in lines), lines=lines)
+                if physical or re.fullmatch(r"Vlan\d+", name): ports[name]["enabled"] = "shutdown" not in lines
                 for line in lines:
                     m = re.fullmatch(r"ip access-group (\S+) (in|out)", line)
                     if m: facts["bindings"][name + ":" + m[2]] = {"acl": m[1]}
@@ -233,7 +251,8 @@ class IOSRouter(Driver):
 
 class FortiOS(Driver):
     id, label, ssh_type = "fortios", "Fortinet FortiOS — routing + firewall", "fortinet"
-    capabilities = ("interfaces", "routes", "policies")
+    capabilities = ("interfaces", "routes", "policies", "ports")
+    def switch_port(self, name, on): return ["config system interface", f'edit "{name}"', "set status " + ("up" if on else "down"), "next", "end"]
     identity_command, running_command = "get system status", "show full-configuration"
     status_command = "get system interface physical"
     status_pattern = r"==\[([^\]\n]+)\]\n(?:(?!\s*==\[)[^\n]*\n)*?\s*status:\s*(up|down)"
@@ -280,6 +299,7 @@ class FortiOS(Driver):
             cidr = str(IPv4Interface("/".join(ip))) if ip[0] != "0.0.0.0" else None
             editable = not blocked and item.get("type") == ["physical"] and item.get("mode", ["static"]) == ["static"] and item.get("vrf", ["0"]) == ["0"] and item.get("secondary-IP", ["disable"]) == ["disable"]
             ports[name] = dict(address=cidr, editable=editable)
+            if item.get("type") == ["physical"]: ports[name]["enabled"] = item.get("status", ["up"]) == ["up"]
         host = re.search(r'(?m)^\s*set hostname "?([^"\n]+)', running) or re.search(r"(?m)^\s*Hostname:\s*(\S+)", identity)
         return Snapshot(self.id, host[1] if host else "FortiGate", running, ports, tables)
 
@@ -320,7 +340,8 @@ class FortiOS(Driver):
 
 class RouterOS(Driver):
     id, label, ssh_type = "routeros", "MikroTik RouterOS 7 — routing + firewall + NAT", "mikrotik_routeros"
-    capabilities = ("interfaces", "routes", "policies", "nat", "services")
+    capabilities = ("interfaces", "routes", "policies", "nat", "services", "ports")
+    def switch_port(self, name, on): return [f"/interface {'enable' if on else 'disable'} {name}"]
     identity_command, running_command = "/system resource print", "/export terse"
     model_pattern = r"(?m)^\s*board-name:\s*(.+?)\s*$"
 
@@ -346,6 +367,8 @@ class RouterOS(Driver):
         for name in re.findall(r'(?<![\w-])name=(?:"([^"]+)"|(\S+))', extra):
             key = name[0] or name[1]
             if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,62}", key): ports[key] = dict(address=None, editable=True)
+        for name, state in self.links(extra).items():
+            if name in ports: ports[name]["enabled"] = state != "disabled"
         blocked = {r.get("interface") for section in ("/interface bridge port", "/ip dhcp-client") for r in rows.get(section, [])}
         if rows.get("/ip vrf") or rows.get("/interface bonding") or rows.get("/interface vrrp"):
             blocked.update(ports)
@@ -432,7 +455,9 @@ class ArubaRouting(Driver):
 
 
 class JunosRouting(Driver):
-    capabilities = ("interfaces", "routes", "policies", "services")
+    capabilities = ("interfaces", "routes", "policies", "services", "ports")
+    closing = 3
+    def switch_port(self, name, on): return [("delete" if on else "set") + f" interfaces {name} disable"]
     id, label, ssh_type = "junos_routing", "Juniper Junos — routing + SRX policies", "juniper_junos"
     identity_command, running_command = "show version", "show configuration | display set | no-more"
     setup = ("set cli screen-length 0", "set cli screen-width 511")
@@ -463,6 +488,7 @@ class JunosRouting(Driver):
             unsupported = any(re.search(r"family (?:ethernet-switching|bridge)|802.3ad|unit [1-9]|vlan-tagging|flexible-vlan|unnumbered|dhcp", l) for l in own)
             if len(ips) > 1 or unsupported: item["editable"] = False
             if ips: item["address"] = str(IPv4Interface(ips[0]))
+            if not inherited: item["enabled"] = prefix + "disable" not in own
         if not ports: raise ValueError("No standalone Junos interfaces recognized.")
         host = re.search(r"(?m)^set system host-name (\S+)", running)
         return Snapshot(self.id, host[1] if host else "Junos", running, ports,

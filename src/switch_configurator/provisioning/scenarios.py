@@ -76,7 +76,7 @@ def merge_intents(existing, incoming):
     for section, rows in incoming.to_dict().items():
         target = getattr(merged, section)
         for row in rows:
-            identity = "name" if section == "interfaces" else "id"
+            identity = "name" if section in ("interfaces", "ports") else "id"
             previous = next((r for r in target if r[identity] == row[identity]), None)
             if previous is not None:
                 if previous != row: raise ValueError(f"Draft conflict: {section} {row[identity]} already has different settings. Remove that entry or choose another identifier.")

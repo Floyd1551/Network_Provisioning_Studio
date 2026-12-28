@@ -27,12 +27,13 @@ class Intent:
     policies: list[dict] = field(default_factory=list)
     nat: list[dict] = field(default_factory=list)
     services: list[dict] = field(default_factory=list)
+    ports: list[dict] = field(default_factory=list)  # turn a port on or off
 
     def to_dict(self): return asdict(self)
 
     @classmethod
     def from_dict(cls, value):
-        if not isinstance(value, dict) or set(value) - {"interfaces", "routes", "policies", "nat", "services"}:
+        if not isinstance(value, dict) or set(value) - {"interfaces", "routes", "policies", "nat", "services", "ports"}:
             raise ValueError("Invalid provisioning draft schema.")
         intent = cls(**value)
         intent.validate()
@@ -41,6 +42,7 @@ class Intent:
     def validate(self):
         schemas = {
             "interfaces": {"name", "address"},
+            "ports": {"name", "state"},
             "routes": {"id", "destination", "gateway", "interface"},
             "policies": {"id", "source", "destination", "in_interface", "out_interface", "protocol", "port", "action"},
             "nat": {"id", "source", "out_interface"},
@@ -68,6 +70,7 @@ class Intent:
                             raise ValueError("Interface address cannot be a subnet or broadcast address.")
                         if str(ip) != value: raise ValueError("Use canonical IPv4/prefix notation.")
                     elif key == "protocol" and value not in ("tcp", "udp", "icmp", "ip"): raise ValueError("Unsupported protocol.")
+                    elif key == "state" and value not in ("on", "off"): raise ValueError("Choose on or off for a port.")
                     elif key == "action" and value not in ("allow", "deny"): raise ValueError("Choose allow or deny.")
                     elif key == "nat" and value not in ("enable", "disable"): raise ValueError("Choose enable or disable for policy NAT.")
                     elif key == "port" and value and (not value.isdigit() or not 1 <= int(value) <= 65535): raise ValueError("Port must be 1–65535 or empty.")
