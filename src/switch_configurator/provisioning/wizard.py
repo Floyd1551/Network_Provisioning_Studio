@@ -64,7 +64,7 @@ class DetailsPage(QWizardPage):
         layout = QVBoxLayout(self)
         self.scope = wrapped(); layout.addWidget(self.scope)
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True); layout.addWidget(self.scroll)
-        self.error = wrapped(); self.error.setStyleSheet("color:#ffbc75;"); layout.addWidget(self.error)
+        self.error = wrapped(); self.error.setStyleSheet("color:#ff7a59;"); layout.addWidget(self.error)
 
     def initializePage(self):
         scenario = self.owner.scenario_page.scenario

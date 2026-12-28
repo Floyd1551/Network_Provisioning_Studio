@@ -16,4 +16,4 @@ switch-configurator = "switch_configurator.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-switch_configurator = ["assets/*.ico", "assets/*.svg", "libraries/*.toml"]
+switch_configurator = ["assets/*.ico", "assets/*.svg", "assets/*.png", "libraries/*.toml"]

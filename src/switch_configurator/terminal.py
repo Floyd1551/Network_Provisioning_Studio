@@ -37,7 +37,7 @@ class TerminalDialog(QDialog):
         self.setModal(True)
         layout = QVBoxLayout(self)
         if notice:
-            reason = QLabel(notice); reason.setWordWrap(True); reason.setStyleSheet("color:#ffb071")
+            reason = QLabel(notice); reason.setWordWrap(True); reason.setStyleSheet("color:#ff7a59")
             layout.addWidget(reason)
         hint = QLabel("Manual console: commands are sent exactly as entered, without model validation or automatic verification.\nLog in and leave privileged EXEC (#), Junos operational (user@host>), or EXOS (switch.1 #) before connecting.\nOutput stays in this window; it is not written to the activity database.")
         hint.setWordWrap(True)

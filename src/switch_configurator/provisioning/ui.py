@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal, QTimer
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
     QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QDialog,
-    QDialogButtonBox, QMessageBox, QFileDialog, QCheckBox, QInputDialog, QTreeWidget, QTreeWidgetItem)
+    QDialogButtonBox, QMessageBox, QFileDialog, QCheckBox, QInputDialog, QTreeWidgetItem)
 from .drivers import DRIVERS
 from .model import Intent
 from .service import ProvisioningService
@@ -11,8 +11,10 @@ from .demo import Demo
 from .transport import SSHTransport
 from ..activity import Activity
 from ..model import natural_key
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt
+from ..chrome import EmptyTree
+from ..panel import CARD, CardDelegate, FACE
+from ..theme import CABLES, LINK, MUTED
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
 
@@ -75,6 +77,7 @@ class PortTiles(QListWidget):
     """One card per interface: name, address and link."""
     def __init__(self):
         super().__init__()
+        self.setItemDelegate(CardDelegate(self))
         self.setViewMode(QListWidget.ViewMode.IconMode); self.setMovement(QListWidget.Movement.Static); self.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.setSpacing(6); self.setWordWrap(True); self.setUniformItemSizes(True)
 
@@ -83,8 +86,9 @@ class PortTiles(QListWidget):
         for name, port in sorted((snapshot.interfaces if snapshot else {}).items(), key=lambda pair: natural_key(pair[0])):
             state = port.get("status")
             item = QListWidgetItem("\n".join((name, port.get("address") or "No address", "● " + state if state else "Link state unknown")))
-            item.setData(Qt.ItemDataRole.UserRole, name); item.setSizeHint(QSize(190, 84)); item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            item.setForeground(QColor("#63dfbd" if state == "up" else "#9bacc0")); item.setBackground(QColor("#173b3a" if state == "up" else "#141d28"))
+            item.setData(Qt.ItemDataRole.UserRole, name); item.setSizeHint(CARD)
+            item.setData(FACE, dict(title=name, lines=[{"up": "Up", "down": "No link", "disabled": "Turned off"}.get(state, "Link unknown"), port.get("address") or "No address"],
+                                    led=LINK if state == "up" else MUTED, plug=CABLES[0] if state == "up" else None, mark="×" if state == "disabled" else ""))
             item.setToolTip("Address can be set here." if port["editable"] else "View only.")
             self.addItem(item)
 
@@ -99,7 +103,7 @@ class ProvisioningPane(QWidget):
         self.store, self.service, self.snapshot, self.job = store, None, None, None
         self.intent, self.owner = Intent(), None  # owner: the device the draft was made for
         layout = QVBoxLayout(self)
-        title = QLabel("Router & firewall provisioning"); title.setObjectName("brand"); layout.addWidget(title)
+        self.title = QLabel("Routers and firewalls"); self.title.setObjectName("brand"); layout.addWidget(self.title)
         self.platform = QComboBox()
         for ident, driver in DRIVERS.items(): self.platform.addItem(driver.label, ident)
         self.mode = QComboBox(); self.mode.addItems(["Demo", "SSH"] if allow_simulation else ["SSH"])
@@ -107,7 +111,7 @@ class ProvisioningPane(QWidget):
         self.connect_button = QPushButton("Connect router / firewall")
         self.connect_button.clicked.connect(self.connect_device); row.addWidget(self.connect_button)
         self.refresh_button = QPushButton("Refresh discovery"); self.refresh_button.clicked.connect(self.refresh); row.addWidget(self.refresh_button)
-        self.startup_button = QPushButton("Save to startup…"); self.startup_button.clicked.connect(self.save_startup); row.addWidget(self.startup_button)
+        self.startup_button = QPushButton("Save to startup…"); self.startup_button.clicked.connect(self.save_startup); row.addWidget(self.startup_button); row.addStretch()
         layout.addLayout(row)
         self.credentials = QWidget(); form = QFormLayout(self.credentials)
         hostrow = QHBoxLayout()
@@ -128,7 +132,7 @@ class ProvisioningPane(QWidget):
         self.mode.currentIndexChanged.connect(self.update_controls)
         self.platform.currentIndexChanged.connect(self.platform_changed)
         self.status = QLabel("Choose a platform and connect. All new drivers are experimental and hardware-untested.")
-        self.status.setWordWrap(True); layout.addWidget(self.status)
+        self.status.setObjectName("muted"); self.status.setWordWrap(True); layout.addWidget(self.status)
         self.operation_activity = Activity(); layout.addWidget(self.operation_activity)
         tabs = self.sections = QTabWidget(); layout.addWidget(tabs, 1)
         ports = QWidget(); column = QVBoxLayout(ports)
@@ -136,7 +140,8 @@ class ProvisioningPane(QWidget):
         portrow = QHBoxLayout(); column.addLayout(portrow)
         self.address_button = QPushButton("Set address…"); self.on_button = QPushButton("Turn on"); self.off_button = QPushButton("Turn off")
         self.quick_review = QPushButton("Review provisioning…"); self.quick_review.setObjectName("primary")
-        for b in (self.address_button, self.on_button, self.off_button, self.quick_review): portrow.addWidget(b)
+        for b in (self.address_button, self.on_button, self.off_button): portrow.addWidget(b)
+        portrow.addStretch(); portrow.addWidget(self.quick_review)
         self.on_button.clicked.connect(lambda: self.stage_port("on")); self.off_button.clicked.connect(lambda: self.stage_port("off"))
         self.quick_review.clicked.connect(lambda: self.preview())
         self.address_button.clicked.connect(lambda: self.add_entry("interfaces", self.tiles.chosen()))
@@ -152,12 +157,10 @@ class ProvisioningPane(QWidget):
         actionrow = QHBoxLayout(); self.add_buttons = {}
         for kind, title in (("interfaces", "Set interface IPv4…"), ("routes", "Add static route…"), ("policies", "Add traffic rule…"), ("nat", "Add source NAT…"), ("services", "Network services…")):
             b = QPushButton(title); b.clicked.connect(lambda checked=False, k=kind: self.add_entry(k)); self.add_buttons[kind] = b; actionrow.addWidget(b)
+        actionrow.addStretch()
         work.addLayout(actionrow)
-        self.draft = QTreeWidget()
-        self.draft.setHeaderLabels(["Change", "Target", "Requested settings"])
-        self.draft.setRootIsDecorated(False)
+        self.draft = EmptyTree(["Change", "Target", "Requested settings"], "Nothing staged yet. Start with the wizard, or add one change above.")
         self.draft.setColumnWidth(0, 160); self.draft.setColumnWidth(1, 180)
-        self.draft.setStyleSheet("QTreeWidget { background:#0c121c; border:1px solid #314155; padding:8px; } QTreeWidget::item { padding:10px; }")
         work.addWidget(self.draft)
         draftrow = QHBoxLayout()
         self.load_button = QPushButton("Load draft…"); self.load_button.clicked.connect(self.load_draft)
@@ -165,11 +168,12 @@ class ProvisioningPane(QWidget):
         self.clear_button = QPushButton("Clear draft"); self.clear_button.clicked.connect(self.clear_draft)
         self.remove_button = QPushButton("Remove entry…"); self.remove_button.clicked.connect(self.remove_entry)
         self.review_button = QPushButton("Review provisioning…"); self.review_button.setObjectName("primary"); self.review_button.clicked.connect(self.preview)
-        for b in (self.load_button, self.save_button, self.remove_button, self.clear_button, self.review_button): draftrow.addWidget(b)
-        work.addLayout(draftrow); tabs.addTab(editor, "Provisioning draft")
+        for b in (self.load_button, self.save_button, self.remove_button, self.clear_button): draftrow.addWidget(b)
+        draftrow.addStretch(); draftrow.addWidget(self.review_button)
+        work.addLayout(draftrow); tabs.addTab(editor, "Staged changes")
         self.discovery = QPlainTextEdit(); self.discovery.setReadOnly(True); tabs.addTab(self.discovery, "Discovered configuration")
-        self.activity = QPlainTextEdit(); self.activity.setReadOnly(True); self.activity.document().setMaximumBlockCount(15000); tabs.addTab(self.activity, "Provisioning activity")
-        self.backup_button = QPushButton("Export discovered configuration…"); self.backup_button.clicked.connect(self.export_snapshot); layout.addWidget(self.backup_button)
+        self.activity = QPlainTextEdit(); self.activity.setReadOnly(True); self.activity.document().setMaximumBlockCount(15000); tabs.addTab(self.activity, "Activity")
+        self.backup_button = QPushButton("Export discovered configuration…"); self.backup_button.clicked.connect(self.export_snapshot); layout.addWidget(self.backup_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.update_controls()
 
     @property
@@ -234,6 +238,7 @@ class ProvisioningPane(QWidget):
     def update_controls(self):
         driver = DRIVERS[self.platform.currentData()]()
         connected = self.snapshot is not None and not self.busy and self.service is not None and self.service.transport.simulated == (self.mode.currentText() == "Demo")
+        for w in (self.title, self.platform, self.mode, self.connect_button, self.refresh_button): w.setVisible(not self.on_console)  # the window header already says this
         self.credentials.setVisible(self.mode.currentText() == "SSH")
         for w in (self.platform, self.mode, self.credentials, self.connect_button): w.setEnabled(not self.busy and not self.on_console)
         self.port_buttons()

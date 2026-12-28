@@ -7,7 +7,7 @@ The first intended lab device is the user's Cisco Catalyst 3750X-48 at home. Its
 ## Capture workflow
 
 1. Connect using the switch workspace, selecting Cisco IOS. Use serial or a saved SSH profile with a verified host key.
-2. Open **Saved devices → Capture connected device lab evidence**. Select the session. The app refreshes discovery before recording it; this does not deploy configuration.
+2. Open **Saved → Capture connected device lab evidence**. Select the session. The app refreshes discovery before recording it; this does not deploy configuration.
 3. Find the report under `%LOCALAPPDATA%\VisualSwitchConfigurator\lab-evidence`. It includes the model, version, raw command responses, configuration and SHA-256 digest. Simulator reports are labeled simulation and never count as hardware testing.
 4. Review the files before sharing: configuration and raw discovery can contain secrets.
 

@@ -1,6 +1,7 @@
 """Cards, inspector and actions for devices that are not switches. The library decides what they contain."""
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, Signal
+from .panel import CARD, CardDelegate, FACE
+from .theme import LINK, MUTED
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget)
 from .model import natural_key
@@ -25,14 +26,14 @@ class EquipmentView(QWidget):
         row.addWidget(self.section); row.addWidget(self.search, 1)
         self.heading = QLabel(); self.heading.setObjectName("eyebrow"); layout.addWidget(self.heading)
         splitter = QSplitter(); layout.addWidget(splitter, 1)
-        self.items = QListWidget()
+        self.items = QListWidget(); self.items.setItemDelegate(CardDelegate(self.items))
         self.items.setViewMode(QListWidget.ViewMode.IconMode); self.items.setMovement(QListWidget.Movement.Static); self.items.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.items.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection); self.items.setSpacing(6); self.items.setWordWrap(True); self.items.setUniformItemSizes(True)
         self.items.itemSelectionChanged.connect(self.selected)
         splitter.addWidget(self.items)
         side = QWidget(); self.side = QVBoxLayout(side)
-        title = QLabel("DETAILS"); title.setObjectName("eyebrow"); self.side.addWidget(title)
-        self.details = QPlainTextEdit(); self.details.setReadOnly(True); self.side.addWidget(self.details)
+        title = QLabel("Details"); title.setObjectName("heading"); self.side.addWidget(title)
+        self.details = QPlainTextEdit(); self.details.setReadOnly(True); self.details.setObjectName("plain"); self.side.addWidget(self.details)
         self.buttons = {}
         self.read = QPushButton("Read settings"); self.read.setVisible(False); self.side.addWidget(self.read)
         self.read.clicked.connect(lambda: self.wanted.emit(self.table().title, self.keys()))
@@ -50,7 +51,7 @@ class EquipmentView(QWidget):
         for table in device.layout: self.section.addItem(f"{table.title} ({len(device.tables[table.title])})", table)
         self.section.setCurrentIndex(next((i for i, table in enumerate(device.layout) if table.title == current), 0))
         self.section.blockSignals(False)
-        self.heading.setText("  /  ".join([device.model, device.platform]).upper())
+        self.heading.setText(device.platform)
         self.note.setText(device.persistence)
         for widget in self.buttons.values(): self.side.removeWidget(widget); widget.deleteLater()
         self.buttons = {}
@@ -71,10 +72,9 @@ class EquipmentView(QWidget):
         for row in sorted(self.device.tables[table.title], key=lambda row: natural_key(row[table.key])):
             if needle and not any(needle in value.lower() for value in row.values()): continue
             item = QListWidgetItem("\n".join(filter(None, (row[table.key], row.get(table.detail, "")[:40], ("● " + row[table.state]) if table.state else ""))))
-            item.setData(KEY, row[table.key]); item.setSizeHint(QSize(168, 84)); item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item.setData(KEY, row[table.key]); item.setSizeHint(CARD)
             good = table.state and row[table.state] == table.good
-            item.setForeground(QColor("#63dfbd" if good else "#9bacc0" if table.state else "#dbe6f2"))
-            item.setBackground(QColor("#173b3a" if good else "#141d28"))
+            item.setData(FACE, dict(title=row[table.key], lines=([row[table.state]] if table.state else []) + [row.get(table.detail, "")], led=(LINK if good else MUTED) if table.state else None))
             item.setToolTip("\n".join(f"{words(k)}: {v}" for k, v in row.items() if v))
             self.items.addItem(item); item.setSelected(row[table.key] in kept)
         self.selected()
@@ -102,7 +102,7 @@ class ActionReview(QDialog):
         title = QLabel(plan.action.label.rstrip("…")); title.setObjectName("brand"); layout.addWidget(title)
         table = next((t for t in plan.device.layout if t.title == plan.action.table), None)
         names = ["the whole device"] if table is None else [row[table.key] + (f" ({row[table.detail]})" if table.detail and row[table.detail] != row[table.key] else "") for row in plan.rows]
-        for text, style in ((f"{plan.device.hostname} • {plan.device.platform} • {'SIMULATED' if simulated else 'LIVE'}", ""), ("Applies to: " + ", ".join(names), ""), (plan.action.warning, "color:#ffb071")):
+        for text, style in ((f"{plan.device.hostname} • {plan.device.platform} • {'SIMULATED' if simulated else 'LIVE'}", ""), ("Applies to: " + ", ".join(names), ""), (plan.action.warning, "color:#ff7a59")):
             if text: line = QLabel(text); line.setTextFormat(Qt.TextFormat.PlainText); line.setWordWrap(True); line.setStyleSheet(style); layout.addWidget(line)
         layout.addWidget(QLabel("These commands will be sent:"))
         commands = QPlainTextEdit("\n".join(plan.commands)); commands.setReadOnly(True); layout.addWidget(commands)

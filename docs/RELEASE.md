@@ -14,7 +14,7 @@ Python, a web server and administrator rights are not required. The portable x64
 
 Start the app, then plug in a USB console cable. It finds the console speed, asks for a login if needed, identifies the device and opens it. You can also choose the port and speed yourself, or connect to routers and firewalls over SSH or HTTPS. Demo is no longer a connection choice.
 
-The three configuration workspaces are **Device workspace**, **Routers / firewalls** and **Firewall APIs**. Use a provisioning wizard or a settings form to stage changes, review the native commands/payloads, then approve application. Simulations are retained only for automated verification.
+The three configuration workspaces are **Device**, **Routers** and **Firewalls**. Use a provisioning wizard or a settings form to stage changes, review the native commands/payloads, then approve application. Simulations are retained only for automated verification.
 
 ## Data and upgrades
 

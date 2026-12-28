@@ -15,7 +15,7 @@ class LoginDialog(QDialog):
         layout = QVBoxLayout(self)
         title = QLabel(f"{who} needs its enable password" if enable else f"{who} is asking for a login")
         title.setObjectName("brand"); title.setWordWrap(True); layout.addWidget(title)
-        self.error = QLabel(request.error); self.error.setWordWrap(True); self.error.setStyleSheet("color:#ffb071")
+        self.error = QLabel(request.error); self.error.setWordWrap(True); self.error.setStyleSheet("color:#ff7a59")
         self.error.setVisible(bool(request.error)); layout.addWidget(self.error)
         form = QFormLayout(); layout.addLayout(form)
         self.saved = QComboBox(); self.saved.addItem("Type a login", None)

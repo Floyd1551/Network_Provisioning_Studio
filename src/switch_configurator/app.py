@@ -1,17 +1,17 @@
 import os
 import re
+from html import escape
 import sys
 import time
 from itertools import groupby
 from types import SimpleNamespace
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSize, QRectF
-from PySide6.QtGui import QColor, QFont, QPen, QPainter, QIcon
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QSplitter, QStackedWidget,
+    QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QTextBrowser, QStackedWidget,
     QListWidget, QListWidgetItem, QAbstractItemView, QDialog, QDialogButtonBox,
-    QFormLayout, QCheckBox, QMessageBox, QInputDialog, QScrollArea, QGroupBox,
-    QStyledItemDelegate, QStyle)
+    QFormLayout, QCheckBox, QMessageBox, QInputDialog, QScrollArea)
 from .model import ChangeSet, PROFILES, natural_key
 from .transport import DemoTransport, SerialTransport
 from .service import Service
@@ -25,50 +25,12 @@ from .autoconnect import AutoConnect
 from .connected import attach
 from .login_ui import LoginBroker
 from .logins import LoginBook
-from .panel import JACK, NAME, PortPanel
+from .chrome import HistoryPage, Rail, StartPage, STATES, port_html, rows_html
+from .panel import FACE, JACK, NAME, PortPanel
+from .theme import CABLE, ERROR, LINK, MUTED, PLAIN, STYLE, TRUNK, cable_colors
 from .panel_layout import layout as panel_layout, short
 
-STYLE = """
-QWidget { background:#101722; color:#dde6ef; font-family:'Segoe UI'; font-size:13px; }
-QMainWindow, QDialog { background:#101722; }
-QLabel#brand { font-size:24px; font-weight:700; color:#f5f8fc; }
-QLabel#eyebrow { color:#54d6ba; font-size:11px; font-weight:700; }
-QLabel#muted { color:#8d9dae; }
-QLabel#metric { font-size:19px; font-weight:600; color:#e9f3ff; padding:12px; background:#192433; border-radius:6px; }
-QPushButton { background:#26354a; border:1px solid #37485e; padding:9px 14px; border-radius:5px; }
-QPushButton:hover { background:#344961; border-color:#54d6ba; }
-QPushButton:focus { border:1px solid #78e8d0; }
-QPushButton#primary:enabled:hover { background:#7ee9d1; }
-QPushButton#primary { background:#54d6ba; color:#09241f; border:none; font-weight:700; }
-QPushButton:disabled, QPushButton#primary:disabled { color:#627084; background:#192330; border:1px solid #283344; }
-QLineEdit, QComboBox, QPlainTextEdit { background:#0c121c; border:1px solid #314155; border-radius:4px; padding:7px; selection-background-color:#246e63; }
-QPlainTextEdit { font-family:'Consolas'; font-size:12px; }
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border:1px solid #54d6ba; }
-QToolTip { background:#26354a; color:#f5f8fc; border:1px solid #54d6ba; padding:6px; }
-QTreeWidget { background:#131e2b; alternate-background-color:#192636; border:1px solid #314155; border-radius:6px; padding:4px; }
-QTreeWidget::item { padding:9px 6px; border-bottom:1px solid #233244; }
-QTreeWidget::item:selected { background:#20534b; color:#ffffff; }
-QHeaderView::section { background:#223044; color:#b7c8da; border:none; padding:10px 8px; font-weight:600; }
-QSplitter::handle { background:#26354a; width:3px; }
-QListWidget { background:#16202d; border:1px solid #354255; border-radius:8px; padding:14px; }
-QListWidget::item { background:#222e3e; border:2px solid #37485c; border-radius:5px; margin:4px; padding:5px; }
-QListWidget::item:selected { background:#183f3b; border:2px solid #5ce4c5; }
-QTabWidget::pane { border:1px solid #2b394a; border-radius:6px; }
-QTabBar::tab { background:#182331; color:#aebed0; padding:12px 16px; border-bottom:3px solid #182331; }
-QTabBar::tab:hover { background:#243448; color:#f5f8fc; }
-QTabBar::tab:selected { color:#79ecd2; background:#233143; border-bottom:3px solid #54d6ba; }
-QGroupBox { border:1px solid #304155; border-radius:6px; margin-top:16px; padding-top:20px; font-weight:600; }
-QGroupBox::title { subcontrol-origin:margin; left:12px; color:#96a8bb; }
-QCheckBox { spacing:8px; }
-QCheckBox::indicator { width:14px; height:14px; border:1px solid #8d9dae; border-radius:3px; background:#0c121c; }
-QCheckBox::indicator:checked { background:#54d6ba; border-color:#54d6ba; }
-QCheckBox::indicator:disabled { border-color:#37485e; }
-QScrollBar:vertical { background:#121d2a; width:12px; }
-QScrollBar::handle:vertical { background:#34465e; min-height:25px; }
-QScrollBar:horizontal { background:#121d2a; height:12px; }
-QScrollBar::handle:horizontal { background:#34465e; min-width:25px; }
-QScrollBar::add-line, QScrollBar::sub-line { width:0; height:0; }
-"""
+def led(color): return f"<span style='color:{color}'>■</span>&nbsp;"
 
 
 class Worker(QThread):
@@ -86,44 +48,6 @@ class Worker(QThread):
         try: self.success.emit(self.operation())
         except Exception as error: self.failure.emit(str(error))
         finally: self.service.log = previous
-
-
-class PortDelegate(QStyledItemDelegate):
-    """Paint each interface as a small jack with a link LED and native identifier."""
-    def paint(self, painter, option, index):
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(option.rect).adjusted(3, 3, -3, -3)
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)
-        painter.setBrush(QColor("#183f3b" if selected else "#202c3b"))
-        painter.setPen(QPen(QColor("#5ce4c5" if selected else "#3b4c61"), 2 if selected else 1))
-        painter.drawRoundedRect(rect, 6, 6)
-        lines = index.data().split("\n")
-        color = index.data(Qt.ItemDataRole.ForegroundRole).color()
-        painter.setPen(QColor("#e7eef7"))
-        font = QFont("Segoe UI", 9)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.drawText(QRectF(rect.left() + 9, rect.top() + 4, rect.width() - 16, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lines[0])
-        jack = QRectF(rect.left() + 10, rect.top() + 30, 40, 31)
-        painter.setBrush(QColor("#0a1019"))
-        painter.setPen(QPen(QColor("#657283"), 2))
-        painter.drawRoundedRect(jack, 2, 2)
-        painter.setPen(QPen(QColor("#c7a75d"), 2))
-        for pin in range(8):
-            x = jack.left() + 6 + pin * 4
-            painter.drawLine(int(x), int(jack.top() + 3), int(x), int(jack.top() + 11))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawEllipse(QRectF(rect.left() + 60, rect.top() + 34, 6, 6))
-        painter.setPen(color)
-        font.setBold(False)
-        font.setPointSize(8)
-        painter.setFont(font)
-        painter.drawText(QRectF(rect.left() + 60, rect.top() + 45, rect.width() - 64, 16), Qt.AlignmentFlag.AlignLeft, lines[2])
-        painter.setPen(QColor("#9fb0c3"))
-        painter.drawText(rect.adjusted(10, 68, -6, -3), Qt.AlignmentFlag.AlignLeft, lines[3] if len(lines) > 3 else "")
-        painter.restore()
 
 
 class PortEditor(QDialog):
@@ -188,7 +112,7 @@ class PortEditor(QDialog):
         layout.addWidget(button("Save checked fields as custom profile…", self.save_profile))
         self.error = QLabel("")
         self.error.setWordWrap(True)
-        self.error.setStyleSheet("color:#ffb071")
+        self.error.setStyleSheet("color:#ff7a59")
         layout.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         stage = buttons.addButton("Stage changes", QDialogButtonBox.ButtonRole.AcceptRole)
@@ -273,15 +197,22 @@ class Window(QMainWindow):
         self.setMinimumSize(1100, 740)
         root = QWidget()
         self.setCentralWidget(root)
-        layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 22, 26, 18)
-        heading = QHBoxLayout()
-        heading.addWidget(label("Network Provisioning Studio", "brand"))
-        heading.addStretch()
-        heading.addWidget(label(f"v{__version__}  /  RELEASE CANDIDATE", "eyebrow"))
-        layout.addLayout(heading)
-        layout.addWidget(label("01  Connect & discover     /     02  Stage configuration     /     03  Review & apply     /     04  Verify", "muted"))
-        connection = QHBoxLayout()
+        frame = QHBoxLayout(root); frame.setContentsMargins(0, 0, 0, 0); frame.setSpacing(0)
+        self.tabs = QTabWidget(); self.tabs.setObjectName("pages"); self.tabs.tabBar().hide()
+        self.rail = Rail(self.tabs, "v" + __version__); frame.addWidget(self.rail)
+        layout = QVBoxLayout(); layout.setContentsMargins(22, 18, 22, 12); frame.addLayout(layout, 1)
+        self.switch_header = QWidget()
+        header = QVBoxLayout(self.switch_header); header.setContentsMargins(9, 0, 9, 0)
+        top = QHBoxLayout(); header.addLayout(top)
+        identity = QVBoxLayout(); identity.setSpacing(2); top.addLayout(identity, 1)
+        self.metrics, self.facts = label("", "brand"), label("", "muted")
+        for widget in (self.metrics, self.facts): widget.setTextFormat(Qt.TextFormat.PlainText); identity.addWidget(widget)
+        self.session = QLabel(); self.session.setTextFormat(Qt.TextFormat.RichText); top.addWidget(self.session)
+        self.cancel_button = button("Cancel", self.cancel_attempt)
+        self.refresh_button = button("Refresh", self.refresh)
+        self.disconnect_button = button("Disconnect", self.disconnect_device)
+        self.manual_button = button("Connection settings", lambda: self.show_manual(self.manual_button.isChecked())); self.manual_button.setCheckable(True)
+        for widget in (self.cancel_button, self.refresh_button, self.disconnect_button, self.manual_button): top.addWidget(widget)
         self.source = QComboBox()
         self.source.setMinimumContentsLength(24)
         self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -289,85 +220,62 @@ class Window(QMainWindow):
         else: self.source.addItem("Select a COM port", None)
         self.baud = QComboBox()
         self.baud.addItems(["Auto", "9600", "19200", "38400", "57600", "115200"])
+        self.platform = QComboBox()
+        self.platform.addItem("Detect automatically", "auto")
+        for ident, cls in DRIVERS.items(): self.platform.addItem(cls.label, ident)
+        for ident, cls in EQUIPMENT.items(): self.platform.addItem(cls.label, ident)
         self.scan_button = button("Rescan", self.scan_ports)
         self.connect_button = button("Connect", self.connect_device, True)
         self.terminal_button = button("Raw console…", self.open_terminal)
-        self.refresh_button = button("Refresh state", self.refresh)
-        self.disconnect_button = button("Disconnect", self.disconnect_device)
         self.auto_check = QCheckBox("Connect automatically")
         self.auto_check.setToolTip("Try USB console cables as they are plugged in. Connecting only reads from the device.")
         self.auto_check.setChecked(auto_connect and store.setting("auto_connect", True))
         self.auto_check.toggled.connect(self.auto_toggled)
         self.ignore_button = button("Ignore port", self.toggle_ignore)
         self.ignore_button.setToolTip("Never open this adapter automatically. You can still connect to it yourself.")
-        for widget in (QLabel("COM port"), self.source, QLabel("Baud rate"), self.baud, self.scan_button, self.connect_button, self.disconnect_button, self.terminal_button, self.refresh_button): connection.addWidget(widget)
-        connection.addStretch()
-        self.session = label("OFFLINE", "eyebrow")
-        connection.addWidget(self.session)
-        self.switch_header = QWidget()
-        switch_layout = QVBoxLayout(self.switch_header)
-        switch_layout.setContentsMargins(0, 0, 0, 0)
-        switch_layout.addLayout(connection)
-        self.connection_activity = Activity()
-        switch_layout.addWidget(self.connection_activity)
+        self.manual = QWidget(); settings = QVBoxLayout(self.manual); settings.setContentsMargins(0, 6, 0, 4)
+        first, second = QHBoxLayout(), QHBoxLayout(); settings.addLayout(first); settings.addLayout(second)
+        for widget in (QLabel("Port"), self.source, QLabel("Speed"), self.baud, QLabel("Device type"), self.platform, self.connect_button): first.addWidget(widget)
+        first.addStretch()
+        for widget in (self.auto_check, self.ignore_button, self.scan_button, self.terminal_button): second.addWidget(widget)
+        second.addStretch()
+        header.addWidget(self.manual)
+        self.connection_activity = Activity(); self.connection_activity.text.setObjectName("muted")
+        header.addWidget(self.connection_activity)
         layout.addWidget(self.switch_header)
-        platform_row = QHBoxLayout()
-        platform_row.addWidget(QLabel("Platform"))
-        self.platform = QComboBox()
-        self.platform.addItem("Auto-detect device OS", "auto")
-        for ident, cls in DRIVERS.items(): self.platform.addItem(cls.label, ident)
-        for ident, cls in EQUIPMENT.items(): self.platform.addItem(cls.label, ident)
-        platform_row.addWidget(self.platform)
-        platform_row.addWidget(self.auto_check)
-        platform_row.addWidget(self.ignore_button)
-        platform_row.addWidget(label("New drivers are experimental. The device OS must match the selected platform.", "muted"), 1)
-        switch_layout.addLayout(platform_row)
-        self.metrics = label("Plug in a console cable, or select a COM port and connect", "metric")
-        switch_layout.addWidget(self.metrics)
-        self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
         workspace = QWidget()
-        work = QVBoxLayout(workspace)
+        work = QVBoxLayout(workspace); work.setSpacing(10)
         toolbar = QHBoxLayout()
         self.view = QComboBox()
         self.view.addItems(["Front panel", "Group by VLAN", "Group by link state"])
         self.view.currentIndexChanged.connect(self.render_ports)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter by port, description, VLAN, neighbor or MAC address")
+        self.search.setPlaceholderText("Find a port, description, VLAN, neighbor or MAC address")
         self.search.textChanged.connect(lambda text: (self.render_ports(), text and self.ports.reveal_match()))
         toolbar.addWidget(self.view)
         toolbar.addWidget(self.search, 1)
-        self.wizard_button = button("Provisioning wizard…", self.open_switch_wizard, True)
+        self.wizard_button = button("Provisioning wizard…", self.open_switch_wizard)
         toolbar.addWidget(self.wizard_button)
         work.addLayout(toolbar)
-        self.chassis = label("FRONT PANEL  /  no device", "eyebrow")
-        work.addWidget(self.chassis)
-        splitter = QSplitter()
-        self.ports = PortPanel(PortDelegate(self))
+        self.ports = PortPanel()
         self.ports.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.ports.customContextMenuRequested.connect(self.port_menu)
         self.ports.itemSelectionChanged.connect(self.selection_changed)
         self.ports.itemDoubleClicked.connect(lambda _: self.configure())
-        splitter.addWidget(self.ports)
-        detail_panel = QWidget()
-        details_layout = QVBoxLayout(detail_panel)
-        details_layout.addWidget(label("PORT INSPECTOR", "eyebrow"))
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
-        self.details.setPlaceholderText("Select a port to inspect its configuration, link state and staged changes.")
-        details_layout.addWidget(self.details)
-        self.configure_button = button("Configure selection…", self.configure, True)
-        details_layout.addWidget(self.configure_button)
-        splitter.addWidget(detail_panel)
-        splitter.setSizes([1010, 300])
-        work.addWidget(splitter, 1)
-        work.addWidget(label("Green: linked   |   Dark: no link   |   Crossed: disabled   |   Amber !: error   |   T: trunk   |   Blue dot: neighbor known   |   Yellow corner: staged   |   Ctrl, Shift or drag to select", "muted"))
-        work.addWidget(label("Port positions are inferred from interface names, not from a drawing of this model. One socket with two names appears twice.", "muted"))
+        work.addWidget(self.ports, 5)
+        self.legend = QLabel(); self.legend.setTextFormat(Qt.TextFormat.RichText); self.legend.setWordWrap(True); work.addWidget(self.legend)
+        self.chassis = label("", "muted"); self.chassis.setWordWrap(True); work.addWidget(self.chassis)
+        inspector = QHBoxLayout(); work.addLayout(inspector, 2)
+        self.details = QTextBrowser(); self.details.setObjectName("details"); self.details.setOpenLinks(False)
+        inspector.addWidget(self.details, 1)
+        self.configure_button = button("Configure port…", self.configure, True)
+        inspector.addWidget(self.configure_button, 0, Qt.AlignmentFlag.AlignTop)
         staged = QHBoxLayout()
-        self.pending = QLabel("No staged changes")
+        self.pending = QLabel("No changes waiting")
         staged.addWidget(self.pending, 1)
         self.vlan_button = button("Create / rename VLAN…", self.create_vlan)
-        self.clear_button = button("Discard staged", self.clear_changes)
+        self.clear_button = button("Discard changes", self.clear_changes)
         self.preview_button = button("Review and apply…", self.preview_changes, True)
         self.startup_button = button("Save to startup…", self.save_startup)
         for widget in (self.vlan_button, self.startup_button, self.clear_button, self.preview_button): staged.addWidget(widget)
@@ -377,7 +285,10 @@ class Window(QMainWindow):
         self.equipment.requested.connect(self.equipment_action)
         self.equipment.wanted.connect(self.equipment_details)
         self.workspaces = QStackedWidget(); self.workspaces.addWidget(workspace); self.workspaces.addWidget(self.equipment)
-        self.tabs.addTab(self.workspaces, "Device workspace")
+        self.start_page = StartPage(); self.workspaces.addWidget(self.start_page)
+        self.start_page.choose.clicked.connect(lambda: self.show_manual(True))
+        self.start_page.saved.clicked.connect(lambda: self.tabs.setCurrentWidget(self.saved_devices))
+        self.rail.add(self.workspaces, "Device", "device", "The connected device and its ports")
         console = QWidget()
         console_layout = QVBoxLayout(console)
         console_layout.addWidget(label("Live commands and responses. Terminal commands bypass modeled verification; refresh after manual edits.", "muted"))
@@ -394,39 +305,69 @@ class Window(QMainWindow):
         self.send_button = button("Send command", self.raw_command)
         raw_row.addWidget(self.send_button)
         console_layout.addLayout(raw_row)
-        self.tabs.addTab(console, "Console / activity")
+        self.rail.add(console, "Console", "console", "Everything sent to and received from the device")
         self.inventory = QPlainTextEdit()
         self.inventory.setReadOnly(True)
-        self.inventory.setPlaceholderText("Connect a switch to view its discovered inventory and native device responses.")
-        self.tabs.addTab(self.inventory, "Inventory / discovery")
-        self.history = QPlainTextEdit()
-        self.history.setReadOnly(True)
-        self.tabs.addTab(self.history, "Backups / history")
+        self.inventory.setPlaceholderText("Connect a device to see what it reported.")
+        self.rail.add(self.inventory, "Output", "output", "What the device reported when it was read")
+        self.history = HistoryPage()
+        self.rail.add(self.history, "History", "history", "Changes sent, and their backups")
         from .provisioning.ui import ProvisioningPane
         self.provisioning = ProvisioningPane(store, self, allow_simulation=allow_simulation)
-        self.tabs.addTab(self.provisioning, "Routers / firewalls")
+        self.rail.add(self.provisioning, "Routers", "router", "Routers and firewalls over a console cable or SSH")
         from .firewall_api.ui import APIPane
         self.firewall_api = APIPane(store, self, allow_simulation=allow_simulation)
-        self.tabs.addTab(self.firewall_api, "Firewall APIs")
+        self.rail.add(self.firewall_api, "Firewalls", "firewall", "Firewalls over their web APIs")
         self.firewall_api.history_changed.connect(self.update_history)
         from .inventory_ui import InventoryPane
         self.saved_devices = InventoryPane(store, self)
         self.saved_devices.connect_requested.connect(self.load_saved_connection)
         self.saved_devices.capture_requested.connect(self.capture_lab_evidence)
-        self.tabs.addTab(self.saved_devices, "Saved devices")
+        self.rail.add(self.saved_devices, "Saved", "saved", "Saved devices and logins")
         self.tabs.currentChanged.connect(self.show_header)
         self.provisioning.controls_changed.connect(self.update_controls)
         self.provisioning.history_changed.connect(self.update_history)
         self.provisioning.history_changed.connect(lambda: setattr(self, "last_activity", time.monotonic()))
         self.status = label("Ready. Select the connection settings for your device.", "muted")
         layout.addWidget(self.status)
+        self.set_session("Not connected"); self.identify("No device connected")
+        self.show_manual(not self.auto_check.isChecked())
+        root.setFocusPolicy(Qt.FocusPolicy.ClickFocus); root.setFocus()  # no button starts out highlighted
         self.update_history()
+        self.render_ports()
         self.update_controls()
         self.source.currentIndexChanged.connect(self.update_controls)
         if not allow_simulation: self.scan_ports()
         self.poll_timer = QTimer(self); self.poll_timer.setInterval(2000); self.poll_timer.timeout.connect(self.poll_ports)
         self.link_timer = QTimer(self); self.link_timer.setInterval(10000); self.link_timer.timeout.connect(self.check_link)
         if auto_connect: self.poll_timer.start(); self.link_timer.start()
+
+    def set_session(self, text, live=False, note=""):
+        self.session.setText(f"<div align='right'>{led(LINK if live else MUTED)}{escape(text)}" + (f"<br><span style='color:{MUTED}'>{escape(note)}</span>" if note else "") + "</div>")
+
+    def live_session(self):
+        """Say how the device is reached."""
+        transport = self.service.transport
+        if transport.simulated: self.set_session("Simulated device", True)
+        elif self.live_port: self.set_session(f"Connected on {self.live_port}", True, f"{transport.baud} baud")
+        else: self.set_session("Connected over SSH", True)
+
+    def identify(self, name, *facts):
+        self.metrics.setText(name); self.facts.setText("   ".join(filter(None, facts))); self.facts.setVisible(any(facts))
+
+    def show_manual(self, shown):
+        self.manual.setVisible(shown); self.manual_button.setChecked(shown)
+
+    def show_start(self):
+        """Tell the user what to do next while no device is open."""
+        ready = [port for port in self.auto.ports.values() if port.eligible and port.key not in self.auto.ignored]
+        if self.provisioning.on_console: self.start_page.say("This device is open under Routers", "Choose Routers in the side menu to see its interfaces.", True)
+        elif self.busy and self.attempt: self.start_page.say(f"Connecting to {self.attempt.port}", "Reading the brand, model and ports. Nothing is changed on the device.", True)
+        elif self.service: self.start_page.say("The device could not be read", "Refresh to try again, or reconnect using the settings above.")
+        elif not self.auto_check.isChecked(): self.start_page.say("Connect to a device", "Automatic connection is off. Choose a port above, then Connect.")
+        elif ready and all(port.device in self.auto.held for port in ready): self.start_page.say("Ready to connect", "The cable is still plugged in. Choose Connect above to open the device again.")
+        elif ready: self.start_page.say("Looking for a device", "The cable is plugged in. If nothing answers, check that the device is on and the other end is in its console port.")
+        else: self.start_page.say("Plug in a console cable", "The speed, brand and model are found for you. Connecting only reads from the device.")
 
     def show_header(self, _=None):
         """The connection bar belongs to the switch pages, and to a router reached over the console."""
@@ -453,6 +394,7 @@ class Window(QMainWindow):
             if active and active.port not in present: active.transport.cancel()
         if self.busy or self.closing or QApplication.activeModalWidget() or self.provisioning.on_console and self.provisioning.busy: return
         added, removed = self.auto.update(ports)
+        if added or removed: QTimer.singleShot(0, self.show_start)
         if added or removed: self.fill_sources(ports)
         if any(port.device == self.live_port for port in removed): self.disconnected(f"{self.live_port} was unplugged.")
         elif removed and self.device is None and not self.provisioning.on_console: self.connection_activity.end("Console cable unplugged. Plug one in to connect.")
@@ -516,7 +458,7 @@ class Window(QMainWindow):
         self.broker.reset()
         self.attempt = SimpleNamespace(port=port, transport=transport, automatic=automatic)
         self.service = Service(transport, self.store, driver_id=driver_id)
-        self.session.setText("CONNECTING")
+        self.set_session("Connecting", note=port); self.identify("Connecting…"); self.show_manual(False)
         self.run_device(f"Connecting to {port}…", self.service.connect, self.discovered)
 
     def cancel_attempt(self):
@@ -531,12 +473,11 @@ class Window(QMainWindow):
         self.service = self.device = self.identity = None
         self.changes = ChangeSet()
         if port: self.auto.release(port)
-        self.session.setText("OFFLINE")
-        self.chassis.setText("FRONT PANEL  /  no device")
-        self.metrics.setText("Plug in a console cable, or select a COM port and connect")
+        self.set_session("Not connected"); self.identify("No device connected")
+        if not self.auto_check.isChecked(): self.show_manual(True)
         self.inventory.clear()
         self.render_ports()
-        self.pending.setText("No staged changes")
+        self.pending.setText("No changes waiting")
         kept = " Staged changes are kept until it returns." if self.parked else ""
         self.connection_activity.end(reason + kept); self.status.setText(reason + kept)
         self.update_controls()
@@ -546,6 +487,7 @@ class Window(QMainWindow):
         port = self.live_port
         self.disconnected("Disconnected. Click Connect to return.")
         if port: self.auto.hold(port)
+        self.show_manual(True); self.show_start()
 
     def device_identity(self, device):
         return device.driver_id, device.hostname, device.model, get_driver(device.driver_id).normalize_config(device.running)
@@ -572,7 +514,8 @@ class Window(QMainWindow):
 
     def auto_toggled(self, on):
         self.store.set_setting("auto_connect", on)
-        if not on: self.stop_probe()
+        if not on: self.stop_probe(); self.show_manual(True)
+        self.show_start()
         self.connection_activity.text.setText("Automatic connection is on. Plug in a console cable." if on else "Automatic connection is off.")
 
     def toggle_ignore(self):
@@ -656,6 +599,7 @@ class Window(QMainWindow):
             port = self.live_port
             self.disconnected("The device stopped answering while its neighbors were being read.")
             if port: self.auto.hold(port)
+            self.show_manual(True); self.show_start()
             return
         attach(device, found.links)
         device.evidence |= found.outputs
@@ -677,7 +621,7 @@ class Window(QMainWindow):
         transport, service = attempt.transport, self.service
         self.service = self.device = None
         self.changes = ChangeSet()
-        self.session.setText("OFFLINE")
+        self.set_session("Not connected"); self.identify("No device connected"); self.show_manual(True); self.render_ports()
         if transport.hostname:
             problem = self.broker.connected(transport.hostname)
             if problem: message += " " + problem
@@ -708,16 +652,19 @@ class Window(QMainWindow):
         self.transcript.appendPlainText("ERROR: " + message)
         self.device = None
         self.render_ports()
-        self.metrics.setText("Device state unavailable — reconnect or refresh")
+        self.identify("Device state unavailable", "Reconnect or refresh"); self.show_manual(True)
         self.update_history()
         QMessageBox.critical(self, "Operation failed", message)
 
     def update_controls(self):
         router = self.provisioning.on_console
+        self.show_start()
         available = self.device is not None and not self.busy
         for widget in (self.source, self.baud, self.platform, self.scan_button, self.connect_button, self.terminal_button): widget.setEnabled(not self.busy)
         valid_source = self.source.currentData() is not None or self.allow_simulation
         cancellable = self.busy and self.attempt is not None and not self.attempt.transport.stopped.is_set()
+        self.cancel_button.setVisible(bool(self.busy and self.attempt)); self.cancel_button.setEnabled(cancellable)
+        for widget in (self.refresh_button, self.disconnect_button): widget.setVisible(self.service is not None and self.attempt is None)
         self.connect_button.setText("Cancel" if self.busy and self.attempt else "Connect")
         self.connect_button.setEnabled(cancellable or (not self.busy and valid_source))
         self.disconnect_button.setEnabled(self.service is not None and not self.busy)
@@ -805,16 +752,14 @@ class Window(QMainWindow):
         self.service = self.live_port = None
         self.device = None
         self.changes = ChangeSet()
-        self.ports.clear()
-        self.session.setText("MANUAL CONSOLE")
+        self.render_ports()
+        self.set_session("Raw console open", note=port); self.identify("Raw console")
         self.update_controls()
         from .terminal import TerminalDialog
         key = self.auto.ports[port].key if port in self.auto.ports else port
         TerminalDialog(port, self.selected_baud() or self.store.setting("bauds", {}).get(key, 9600), self).exec()
-        self.session.setText("OFFLINE — RECONNECT")
-        self.metrics.setText("Manual console closed. Connect to rediscover device state.")
-        self.pending.setText("No staged changes")
-        self.details.clear()
+        self.set_session("Not connected"); self.identify("Raw console closed", "Connect to read the device again"); self.show_manual(True)
+        self.pending.setText("No changes waiting")
 
     def router_opened(self, session):
         """Hand a router or firewall to its own workspace, with the console still open."""
@@ -829,8 +774,8 @@ class Window(QMainWindow):
         self.device = self.identity = None
         self.changes = ChangeSet()
         self.render_ports()
-        self.session.setText("LIVE SESSION")
-        self.metrics.setText("   /   ".join(filter(None, (session.hostname, session.snapshot.model, session.service.driver.label))))
+        self.live_session(); self.show_manual(False)
+        self.identify(session.hostname, session.snapshot.model, session.service.driver.label)
         self.ready_text = "Ready — " + session.hostname + "." + note
         self.connection_activity.end(self.ready_text)
         self.provisioning.adopt(session.service, session.snapshot)
@@ -850,16 +795,16 @@ class Window(QMainWindow):
             if problem: note += " " + problem
         self.ready_text = "Ready — " + device.hostname + ". Discovery completed; select ports to configure." + note
         self.connection_activity.end(self.ready_text)
-        self.session.setText("SIMULATED SESSION" if self.service.transport.simulated else "LIVE SESSION")
+        self.live_session(); self.show_manual(False)
         if isinstance(device, Equipment):
             self.ready_text = "Ready — " + device.hostname + "." + note
             self.connection_activity.end(self.ready_text)
-            self.metrics.setText("   /   ".join((device.hostname, device.model, device.version)) + "    •    " + "    •    ".join(f"{title}: {len(rows)}" for title, rows in device.tables.items()))
+            self.identify(device.hostname, device.model, device.version and "Version " + device.version, *(f"{title}: {len(rows)}" for title, rows in device.tables.items()))
             self.status.setText("State refreshed. " + "; ".join(device.warnings))
             self.show_device(device)
             return
         up = sum(port.status == "connected" for port in device.ports.values())
-        self.metrics.setText(f"{device.hostname}   /   {device.model}   /   {device.version}    •    {up}/{len(device.ports)} linked    •    {len(device.vlans)} VLANs")
+        self.identify(device.hostname, device.model, "Version " + device.version, f"{up} of {len(device.ports)} ports linked", f"{len(device.vlans)} VLANs")
         self.status.setText("State refreshed. " + ("; ".join(device.warnings) if device.warnings else "Select ports to begin."))
         self.show_device(device)
 
@@ -871,7 +816,7 @@ class Window(QMainWindow):
         known = {(n.name, n.port) for port in device.ports.values() for n in port.neighbors}
         macs = {a.mac for port in device.ports.values() for a in port.addresses or ()}
         read = any(port.addresses is not None or port.neighbors for port in device.ports.values())
-        self.chassis.setText(f"SWITCH PORTS  /  {device.model}  /  {device.platform}" + (f"  /  {len(known)} NEIGHBORS, {len(macs)} LEARNED ADDRESSES" if read else ""))
+        self.chassis.setText((f"{len(known)} neighbors and {len(macs)} learned addresses found. " if read else "") + "Port positions are worked out from their names, so a socket with two names appears twice.")
         self.inventory.setPlainText("\n\n".join(f"> {cmd}\n{output}" for cmd, output in device.evidence.items()))
         self.render_ports()
 
@@ -970,12 +915,13 @@ class Window(QMainWindow):
         selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.ports.selectedItems()}
         self.ports.clear()
         other = isinstance(self.device, Equipment)
-        self.workspaces.setCurrentIndex(int(other))
+        self.workspaces.setCurrentIndex(1 if other else 0 if self.device else 2)
         if other: self.equipment.show_device(self.device); self.update_controls(); return
         self.equipment.clear()
         if not self.device: return
         view = self.view.currentIndex()
         values = list(self.device.ports.values())
+        colors = cable_colors(set(self.device.vlans) | {int(port.vlan) for port in values if port.vlan.isdigit()})
         members = panel_layout([port.name for port in values], self.device.driver_id)
         cells = {cell.name: (cell, group) for member in members for group in member.groups for cell in group.cells}
         group_name = (lambda port: "Trunks" if port.vlan == "trunk" else f"VLAN {port.vlan}") if view == 1 else (lambda port: port.status.capitalize())
@@ -989,9 +935,12 @@ class Window(QMainWindow):
             item.setData(NAME, port.name)
             cell, group = cells[port.name]
             vlan = {"trunk": "T", "routed": "R"}.get(port.vlan, port.vlan if port.vlan.isdigit() else "")
+            color = colors[int(port.vlan)] if port.vlan.isdigit() else TRUNK if port.vlan == "trunk" else PLAIN
+            up, blocked = port.status == "connected", port.status == "err-disabled"
             item.setData(JACK, dict(label=cell.label, vlan=vlan, status=port.status, uplink=group.uplink, bottom=cell.row == 1,
-                                    pending=bool(pending), neighbor=bool(port.neighbors)))
-            item.setForeground(QColor("#ffbc75" if port.status == "err-disabled" else "#63dfbd" if port.status == "connected" else "#9bacc0"))
+                                    pending=bool(pending), neighbor=bool(port.neighbors), color=color))
+            item.setData(FACE, dict(title=short(port.name) + pending, lines=[STATES.get(port.status, port.status), detail or mode.capitalize().replace("Vlan", "VLAN")], led=LINK if up else ERROR if blocked else MUTED,
+                                    plug=color if up else ERROR if blocked else None, mark="!" if blocked else "×" if port.status == "disabled" else vlan, pending=bool(pending)))
             learned = f"\n{len({a.mac for a in port.addresses})} learned addresses" if port.addresses else ""
             item.setToolTip(f"{port.name}{' • ' + port.config['description'] if port.config['description'] else ''}\n{port.status} • {mode} • {port.speed} • PoE {port.poe} / {port.watts} W\nNeighbor: {port.neighbor}{learned}"
                             + ("\nStaged changes" if pending else "") + ("\nRead-only: routed, channel-group, or template port" if not port.manageable else ""))
@@ -1000,7 +949,15 @@ class Window(QMainWindow):
             item.setSelected(port.name in selected and bool(item.flags()))
         if view: self.ports.show_cards([(name, len(list(ports))) for name, ports in groupby(values, key=group_name)])
         else: self.ports.show_panel(members)
-        self.pending.setText(f"{len(self.changes.ports)} ports staged  •  {len(self.changes.vlans)} VLAN changes")
+        parts = [f"{count} {word}{'s' * (count != 1)}" for count, word in ((len(self.changes.ports), "port"), (len(self.changes.vlans), "VLAN")) if count]
+        self.pending.setText("Waiting to be applied: " + " and ".join(parts) if parts else "No changes waiting")
+        used = sorted({int(port.vlan) for port in self.device.ports.values() if port.vlan.isdigit()})
+        statuses = {port.status for port in self.device.ports.values()}
+        key = [led(colors[n]) + escape(f"{n} {self.device.vlans.get(n, '')}".strip()) for n in used[:14]] + ([f"{len(used) - 14} more VLANs"] if len(used) > 14 else [])
+        if any(port.vlan == "trunk" for port in self.device.ports.values()): key.append(led(TRUNK) + "T&nbsp;trunk")
+        key += ["No plug: no link"] + ["× turned off"] * ("disabled" in statuses) + [led(ERROR) + "!&nbsp;error"] * ("err-disabled" in statuses)
+        if any(port.neighbors for port in self.device.ports.values()): key.append(f"<span style='color:{CABLE}'>●</span>&nbsp;neighbor known")
+        self.legend.setText("&nbsp;&nbsp;&nbsp; ".join(key + ["* change waiting"] * bool(self.changes.ports)))
         self.selection_changed()
 
     def port_matches(self, port):
@@ -1012,30 +969,25 @@ class Window(QMainWindow):
         digits = re.sub(r"[.:-]", "", needle)
         return len(digits) >= 4 and bool(re.fullmatch(r"[0-9a-f]+", digits)) and any(digits in re.sub(r"[.:-]", "", a.mac) for a in port.addresses or ())
 
-    def connected_lines(self, port):
-        """Describe what is plugged in, for the inspector."""
-        lines = ["CONNECTED"]
-        for n in port.neighbors:
-            lines.append(n.name)
-            lines += [f"  {title}: {value}" for title, value in (("Its port", n.port), ("Type", n.platform), ("Address", n.address)) if value]
-        if not port.neighbors: lines.append(f"Neighbor: {port.neighbor}")
-        if port.addresses is None: return lines + ["Learned addresses: not read"]
-        lines.append(f"Learned addresses: {len({a.mac for a in port.addresses}) or 'none'}")
-        lines += [f"  {a.mac}  VLAN {a.vlan or '?'}" + (f"  via {a.via}" if a.via else "") for a in port.addresses[:24]]
-        if len(port.addresses) > 24: lines.append(f"  … and {len(port.addresses) - 24} more. All are listed under Inventory / discovery.")
-        return lines
+    def connected_html(self, port):
+        """Describe what is plugged in, for the port details."""
+        rows = []
+        for n in port.neighbors: rows += [("Device", n.name)] + [(title, value) for title, value in (("Type", n.platform), ("Address", n.address), ("Its port", n.port)) if value]
+        if not port.neighbors: rows.append(("Neighbor", port.neighbor))
+        html = rows_html(rows)
+        if port.addresses is None: return html + "<p>Learned addresses: not read</p>"
+        html += f"<p>Learned addresses: {len({a.mac for a in port.addresses}) or 'none'}</p>"
+        lines = [f"{a.mac}  VLAN {a.vlan or '?'}" + (f"  via {a.via}" if a.via else "") for a in port.addresses[:24]]
+        if len(port.addresses) > 24: lines.append(f"… and {len(port.addresses) - 24} more. All are listed under Output.")
+        return html + f"<p style='color:{MUTED}'>" + "<br>".join(map(escape, lines)) + "</p>"
 
     def selection_changed(self):
         items = self.ports.selectedItems()
         if self.device and items:
             port = self.device.ports[items[0].data(Qt.ItemDataRole.UserRole)]
-            lines = [f"{len(items)} port(s) selected", "", port.name, f"Link: {port.status}", f"Speed: {port.speed}",
-                     f"PoE: {port.poe} / {port.watts} W", ""] + self.connected_lines(port) + ["", "CONFIGURATION"]
-            lines.extend(f"{key}: {value}" for key, value in port.config.items())
-            if port.name in self.changes.ports:
-                lines += ["", "PENDING"] + [f"{key} → {value}" for key, value in self.changes.ports[port.name].items()]
-            self.details.setPlainText("\n".join(lines))
-        else: self.details.setPlainText("Select a port to inspect its configuration and operational state.")
+            self.details.setHtml(port_html(port, self.device.vlans, len(items), self.changes.ports.get(port.name), self.connected_html(port)))
+        else: self.details.setHtml(f"<p style='color:{MUTED}'>Select a port to see its settings and what is plugged into it. Hold Ctrl or Shift, or drag, to select several.</p>")
+        self.configure_button.setText(f"Configure {len(items)} ports…" if len(items) > 1 else "Configure port…")
         self.update_controls()
 
     def port_menu(self, pos):
@@ -1162,7 +1114,7 @@ class Window(QMainWindow):
         self.run("Reading console response…", lambda: self.service.execute(command), lambda _: self.status.setText("Console command completed."))
 
     def update_history(self):
-        self.history.setPlainText(f"Local data: {self.store.root}\nBackups contain device configuration, which may include secrets. Protect this folder.\n\n" + "\n\n".join(f"{date}  •  {host}  •  {status}\n{path}" for date, host, status, path in self.store.history()))
+        self.history.show_rows(self.store.history(), self.store.root)
 
     def closeEvent(self, event):
         self.poll_timer.stop(); self.link_timer.stop()

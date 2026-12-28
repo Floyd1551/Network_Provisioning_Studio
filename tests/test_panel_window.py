@@ -123,7 +123,7 @@ class PanelWindowTests(unittest.TestCase):
         self.click("TenGigabitEthernet1/1/1"); text = self.window.details.toPlainText()
         for part in ("CORE-01", "Learned addresses: 60", "via Po1", "and 36 more"): self.assertIn(part, text)
         self.assertTrue(self.item(GI + "2").data(JACK)["neighbor"])
-        self.assertIn("4 NEIGHBORS", self.window.chassis.text())
+        self.assertIn("4 neighbors", self.window.chassis.text())
 
     def test_panel_can_be_browsed_but_not_edited_while_neighbors_are_read(self):
         gate = threading.Event()

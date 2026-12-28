@@ -1,6 +1,6 @@
 # Native firewall APIs — 0.6
 
-The **Firewall APIs** tab provides an initial, bounded access-rule provisioning workflow. All three adapters have synthetic API tests and demos. None has been tested against physical equipment or a vendor virtual appliance.
+The **Firewalls** page provides an initial, bounded access-rule provisioning workflow. All three adapters have synthetic API tests and demos. None has been tested against physical equipment or a vendor virtual appliance.
 
 ## Connection and review
 

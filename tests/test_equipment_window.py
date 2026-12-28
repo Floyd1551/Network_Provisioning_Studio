@@ -75,7 +75,7 @@ class EquipmentWindowTests(unittest.TestCase):
         self.connect("apc_rpdu"); self.connect("hpe_comware")
         self.assertEqual((self.window.workspaces.currentIndex(), self.window.ports.count()), (0, 28))
         self.connect("cisco_aireos"); self.window.disconnect_device()
-        self.assertEqual((self.window.workspaces.currentIndex(), self.window.device), (0, None))
+        self.assertEqual((self.window.workspaces.currentIndex(), self.window.device), (2, None))
 
     def test_failed_action_leaves_the_old_state_unusable(self):
         self.connect("apc_rpdu"); self.choose("1")

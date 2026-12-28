@@ -1,6 +1,7 @@
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
-    QComboBox, QCheckBox, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QMessageBox, QDialogButtonBox)
+    QComboBox, QCheckBox, QLabel, QPushButton, QTreeWidgetItem, QMessageBox, QDialogButtonBox)
+from .chrome import EmptyTree
 from .inventory import Inventory, DeviceProfile
 from .provisioning.drivers import DRIVERS
 from .vendors import DRIVERS as SWITCH_DRIVERS
@@ -81,18 +82,21 @@ class InventoryPane(QWidget):
         super().__init__(parent)
         self.inventory = Inventory(store)
         layout = QVBoxLayout(self)
-        hint = QLabel("Saved devices by site and role. Passwords and API keys are stored only in Windows Credential Manager when requested.")
-        hint.setWordWrap(True); layout.addWidget(hint)
+        title = QLabel("Saved devices"); title.setObjectName("brand"); layout.addWidget(title)
+        hint = QLabel("Passwords and API keys are stored only in Windows Credential Manager when requested.")
+        hint.setObjectName("muted"); hint.setWordWrap(True); layout.addWidget(hint)
         self.search = QLineEdit(); self.search.setPlaceholderText("Search name, site, platform, model or firmware"); self.search.textChanged.connect(self.refresh); layout.addWidget(self.search)
-        self.tree = QTreeWidget(); self.tree.setHeaderLabels(["Device", "Site", "Role", "Platform", "Endpoint", "Model", "Firmware"]); self.tree.setRootIsDecorated(False); layout.addWidget(self.tree)
+        self.tree = EmptyTree(["Device", "Site", "Role", "Platform", "Address", "Model", "Firmware"], "No saved devices. Add one to keep its address, site and login in one place.")
+        for column, width in enumerate((190, 150, 130, 170, 190, 160)): self.tree.setColumnWidth(column, width)
+        layout.addWidget(self.tree)
         row = QHBoxLayout()
         for title, callback in (("Add device…", self.add), ("Edit…", self.edit), ("Load connection", self.load), ("Forget credentials", self.forget), ("Remove device", self.remove)):
             b = QPushButton(title); b.clicked.connect(callback); row.addWidget(b)
-        layout.addLayout(row); self.refresh()
+        row.addStretch(); layout.addLayout(row); self.refresh()
         hint = QLabel("Hardware qualification is pending. A discovery capture records observations; it does not certify provisioning. Captures may contain configuration secrets.")
-        hint.setWordWrap(True); layout.addWidget(hint)
+        hint.setObjectName("muted"); hint.setWordWrap(True); layout.addWidget(hint)
         capture_button = QPushButton("Capture connected device lab evidence…")
-        capture_button.clicked.connect(self.capture_requested.emit); layout.addWidget(capture_button)
+        capture_button.clicked.connect(self.capture_requested.emit); layout.addWidget(capture_button, 0, Qt.AlignmentFlag.AlignLeft)
 
     def refresh(self):
         self.tree.clear(); needle = self.search.text().lower()

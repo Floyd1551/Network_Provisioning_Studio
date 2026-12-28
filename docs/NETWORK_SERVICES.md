@@ -1,6 +1,6 @@
 # Network service scenarios — 1.0 RC1
 
-Open **Routers / firewalls**, select Cisco IOS/IOS-XE, Juniper Junos or MikroTik RouterOS, connect, then choose **Network services**. Select a scenario, enter its settings and stage it. Review provisioning reads fresh state and shows the full native command plan. No commands are sent by the settings form.
+Open **Routers**, select Cisco IOS/IOS-XE, Juniper Junos or MikroTik RouterOS, connect, then choose **Network services**. Select a scenario, enter its settings and stage it. Review provisioning reads fresh state and shows the full native command plan. No commands are sent by the settings form.
 
 | Scenario | IOS / IOS-XE | Junos | Scope |
 | --- | --- | --- | --- |

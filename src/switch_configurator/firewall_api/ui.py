@@ -22,14 +22,15 @@ class APIPane(QWidget):
         self.connection_key = None
         self.rules = []
         layout = QVBoxLayout(self)
-        hint = QLabel("Native firewall APIs • Experimental, hardware-untested. Access rules reference existing objects. HTTPS validates certificates; import your trusted CA when needed.")
-        hint.setWordWrap(True); layout.addWidget(hint)
+        title = QLabel("Firewall APIs"); title.setObjectName("brand"); layout.addWidget(title)
+        hint = QLabel("Experimental, hardware-untested. Access rules reference existing objects. HTTPS validates certificates; import your trusted CA when needed.")
+        hint.setObjectName("muted"); hint.setWordWrap(True); layout.addWidget(hint)
         row = QHBoxLayout(); layout.addLayout(row)
         self.platform = QComboBox()
         for adapter in (SonicOS, PANOS, CheckPoint): self.platform.addItem(adapter.label, adapter.id)
         row.addWidget(self.platform)
         self.mode = QComboBox(); self.mode.addItems(["Demo", "HTTPS API"] if allow_simulation else ["HTTPS API"]); row.addWidget(self.mode)
-        self.connect_button = QPushButton("Connect / discover"); self.connect_button.clicked.connect(self.connect_device); row.addWidget(self.connect_button)
+        self.connect_button = QPushButton("Connect / discover"); self.connect_button.clicked.connect(self.connect_device); row.addWidget(self.connect_button); row.addStretch()
         self.credentials = QWidget(); form = QFormLayout(self.credentials); self.credential_form = form; layout.addWidget(self.credentials)
         for key, title, default in (("host", "Host", ""), ("port", "HTTPS port", "443"), ("username", "API administrator", ""), ("password", "Password / PAN-OS API key", ""), ("ca", "Trusted CA PEM file (optional)", ""), ("vsys", "PAN-OS virtual system", "vsys1")):
             field = QLineEdit(default); setattr(self, key, field); form.addRow(title, field)
@@ -45,11 +46,12 @@ class APIPane(QWidget):
         self.add_button = QPushButton("Add access rule…"); self.add_button.clicked.connect(self.add_rule); row.addWidget(self.add_button)
         self.clear_button = QPushButton("Clear draft"); self.clear_button.clicked.connect(self.clear); row.addWidget(self.clear_button)
         self.export_button = QPushButton("Export API snapshot…"); self.export_button.clicked.connect(self.export); row.addWidget(self.export_button)
-        self.review_button = QPushButton("Review API deployment…"); self.review_button.clicked.connect(self.preview); row.addWidget(self.review_button)
+        self.review_button = QPushButton("Review API deployment…"); self.review_button.setObjectName("primary"); self.review_button.clicked.connect(self.preview); row.addStretch(); row.addWidget(self.review_button)
         draftrow = QHBoxLayout(); layout.addLayout(draftrow)
         self.draft_buttons = []
         for title, callback in (("Save API draft…", self.save_draft), ("Load API draft…", self.load_draft), ("Remove staged rule…", self.remove_rule)):
             button = QPushButton(title); button.clicked.connect(callback); draftrow.addWidget(button); self.draft_buttons.append(button)
+        draftrow.addStretch()
         self.activity = QPlainTextEdit(); self.activity.setReadOnly(True); self.activity.setMaximumHeight(170); layout.addWidget(self.activity)
         for field in (self.host, self.port, self.username, self.ca, self.vsys, self.domain, self.layer, self.package, self.target): field.textChanged.connect(self.update_controls)
         self.update_controls()

@@ -17,13 +17,13 @@ The [scenario wizard](PROVISIONING_WIZARD.md) now provides guided combinations o
 | Check Point Gaia | Yes | No | No | No | No |
 | SonicWall SonicOS | Yes, generic SSH CLI; unqualified | No | No | No | No |
 
-Palo Alto, Check Point and SonicWall entries in this SSH workspace are explicitly labeled **discovery only**. Version 0.6 adds a separate **Firewall APIs** workspace with native, bounded access-rule provisioning for these platforms. See [API transactions and restrictions](FIREWALL_APIS.md); the SSH adapters do not send those changes.
+Palo Alto, Check Point and SonicWall entries in this SSH workspace are explicitly labeled **discovery only**. Version 0.6 adds a separate **Firewalls** workspace with native, bounded access-rule provisioning for these platforms. See [API transactions and restrictions](FIREWALL_APIS.md); the SSH adapters do not send those changes.
 
 The switch drivers in [SUPPORTED_PLATFORMS.md](SUPPORTED_PLATFORMS.md) continue to handle Layer 2 switching independently. An Aruba routing selection does not add firewall capabilities; a Cisco ACL does not become a stateful firewall.
 
 ## Over a console cable
 
-Plug in the cable, or choose the COM port and **Connect**. The app finds the speed, logs in, recognizes the system and opens it in **Routers / firewalls**. Drafts, review, backup and readback work as they do over SSH. This has been tested with scripted consoles only.
+Plug in the cable, or choose the COM port and **Connect**. The app finds the speed, logs in, recognizes the system and opens it in **Routers**. Drafts, review, backup and readback work as they do over SSH. This has been tested with scripted consoles only.
 
 | System | How it is recognized | Notes |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ Select a port to stage an address, or **Turn on** / **Turn off**, then choose **
 
 ## Workflow
 
-1. Open **Routers / firewalls**. Choose the exact OS family.
+1. Open **Routers**. Choose the exact OS family.
 2. Try **Demo**, or select **SSH** and enter host, port, username, password and an enable secret where required. SSH uses strict host-key checking against the user's `~/.ssh/known_hosts` plus an optional additional known-hosts file. Unknown or changed keys are rejected. Verify the key through a trusted channel and enroll it before connecting; the app does not auto-trust it.
 3. Connect to read identity and configuration. The selected OS must match. Unsupported interface configurations remain unavailable for editing.
 4. Use **Set interface IPv4**, **Add static route**, **Add traffic rule** or **Add source NAT** where enabled. Changes appear as readable summaries. Nothing is deployed while staging.

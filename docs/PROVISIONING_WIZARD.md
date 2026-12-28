@@ -1,6 +1,6 @@
 # Provisioning wizard — 0.4
 
-The wizard is available after connection in **Switch workspace** and **Routers / firewalls**. It has three steps: choose a scenario, enter settings, and review the combined draft. **Add to draft does not send configuration commands.** Use the workspace's existing Review and apply / Review provisioning action to capture fresh device state and approve the native commands.
+The wizard is available after connection in **Device** and **Routers**. It has three steps: choose a scenario, enter settings, and review the combined draft. **Add to draft does not send configuration commands.** Use the workspace's existing Review and apply / Review provisioning action to capture fresh device state and approve the native commands.
 
 ## Router and firewall scenarios
 
@@ -52,7 +52,7 @@ Uplinks require explicit VLAN lists and already existing/staged VLANs. PortFast 
 
 ## Try a branch demo
 
-1. Open **Routers / firewalls**, select **Fortinet FortiOS**, leave **Demo** selected, and connect.
+1. Open **Routers**, select **Fortinet FortiOS**, leave **Demo** selected, and connect.
 2. Open **Provisioning wizard → Branch routing foundation**.
 3. Choose LAN `port2`, address `10.20.0.1/24`, WAN `port1`, route `0.0.0.0/0`, and next hop `192.0.2.1`.
 4. Optionally choose **Allow HTTPS (TCP 443)** and enable source NAT. Leave the starting identifier at `1000` in a fresh demo.
