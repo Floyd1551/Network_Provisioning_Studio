@@ -10,7 +10,7 @@ model = '(?im)^\s*(?:HUAWEI|Quidway)\s+(S\S+).* uptime is'
 setup = ["screen-length 0 temporary"]
 error = '(?m)^\s*Error\s*:'
 ssh = "huawei"
-persistence = "Changes affect the running configuration only; use save on the device to keep them after a restart."
+persistence = "Changes take effect now. A reboot undoes them until they are written to memory."
 
 [switch]
 running = "display current-configuration"
@@ -71,3 +71,9 @@ access_vlan = ["port default vlan {value}"]
 native_vlan = ["port trunk pvid vlan {value}"]
 clear_allowed = ["undo port trunk allow-pass vlan all"]
 allowed_vlans = ["port trunk allow-pass vlan {value}"]
+
+[switch.save]
+command = "save"
+question = '(?i:continue|are you sure)[^\n]*\[Y/N\]\s*[:?]?'
+confirmed = '(?i)save the configuration successfully|successfully saved'
+check = "display saved-configuration"

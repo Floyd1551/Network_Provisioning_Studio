@@ -30,17 +30,26 @@ class Service:
         self.transport, self.store, self.log = transport, store, log
         self.driver = None if driver_id == "auto" else get_driver(driver_id)
         self.routed = False
+        self.secrets = ()  # passwords being sent now; they never reach the log, the history or an error message
+
+    def hide(self, text):
+        for secret in self.secrets: text = text.replace(secret, "(hidden)")
+        return text
 
     def open_router(self, driver_id):
         self.driver, self.routed = None, True
         return open_session(driver_id, self.transport, self.store, self.log)
 
     def execute(self, command, required=True):
-        self.log("> " + command)
-        output = self.transport.command(command)
+        self.log("> " + self.hide(command))
+        slow = command.startswith("crypto key generate") and hasattr(self.transport, "answer")
+        try: output = self.hide(self.transport.answer(command) if slow else self.transport.command(command))
+        except Exception as error:
+            if self.secrets: raise RuntimeError(self.hide(str(error))) from None
+            raise
         if self.driver: output = self.driver.conceal(output)
         self.log(output or "(prompt returned)")
-        if required and (self.driver or get_driver("cisco_ios")).is_error(output): raise RuntimeError(f"Device rejected {command}:\n{output}")
+        if required and (self.driver or get_driver("cisco_ios")).is_error(output): raise RuntimeError(f"Device rejected {self.hide(command)}:\n{output}")
         return output
 
     def connect(self):
@@ -127,6 +136,7 @@ class Service:
         for number, name in changes.vlans.items():
             before.append(f"VLAN {number}: {device.vlans.get(number, '(absent)')}\n")
             after.append(f"VLAN {number}: {name}\n")
+        for number in changes.removed: before.append(f"VLAN {number}: {device.vlans.get(number)}\n"); after.append(f"VLAN {number}: (absent)\n")
         diff = "".join(difflib.unified_diff(before, after, fromfile="Current configuration model", tofile="Requested configuration model"))
         return Preview(device, changes, generated, diff or "No modeled value changes. Commands will still be sent.")
 
@@ -138,6 +148,10 @@ class Service:
         if self.driver.normalize_config(current) != self.driver.normalize_config(preview.device.running):
             raise RuntimeError("Configuration changed since preview. Nothing applied; generate a new preview.")
         path = self.store.begin(preview.device, preview.changes, preview.commands)
+        return self.carry_out(path, lambda: self.driver.deploy(self, preview), lambda after: self.driver.verify(preview.changes, after), preview.changes.ports)
+
+    def carry_out(self, path, deploy, verify, ports=()):
+        """Send reviewed commands, read the device again and record how it went."""
         transcript = []
         notices = []
         original_log = self.log
@@ -150,11 +164,11 @@ class Service:
         self.log = capture
         after = None
         try:
-            self.driver.deploy(self, preview)
+            deploy()
             after = self.discover()
-            mismatches = self.driver.verify(preview.changes, after)
+            mismatches = verify(after)
             if mismatches: raise RuntimeError("Verification failed:\n" + "\n".join(mismatches))
-            bad_ports = [n for n in preview.changes.ports if after.ports[n].status in ("err-disabled", "suspended", "inactive")]
+            bad_ports = [n for n in ports if after.ports[n].status in ("err-disabled", "suspended", "inactive")]
             bad_ports.extend(notices)
             status = "verified with warnings" if bad_ports else "verified"
             self.store.finish(path, status, "\n".join(transcript), after)
@@ -169,6 +183,18 @@ class Service:
             raise RuntimeError(f"Deployment failed; changes may be partial.\n{error}\nEvidence: {path}\nRefresh before making further changes.") from error
         finally:
             self.log = original_log
+
+    def plan_setup(self, answers):
+        from .first_setup import plan
+        return plan(self, answers)
+
+    def run_setup(self, plan):
+        from .first_setup import carry_out
+        return carry_out(self, plan)
+
+    def unsaved(self, device):
+        """The folder of the latest change that still needs writing to memory, if there is one."""
+        return self.store.unsaved(device, self.driver.normalize_config) if self.driver and self.driver.save_command else ""
 
     def save_startup(self, device):
         from .startup import save

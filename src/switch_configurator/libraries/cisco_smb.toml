@@ -11,7 +11,7 @@ version = { command = "show version", pattern = '(?m)^\s*(?:SW version|Version:)
 setup = ["terminal datadump", "terminal width 0"]
 error = '(?m)^\s*%\s*(?![A-Z0-9_]+-[A-Z]-)\S'
 ssh = "cisco_s300"
-persistence = "Changes affect the running configuration only; use write memory on the device to keep them after a restart."
+persistence = "Changes take effect now. A reboot undoes them until they are written to memory."
 
 [switch]
 running = "show running-config"
@@ -69,3 +69,9 @@ enable = ["no shutdown"]
 disable = ["shutdown"]
 access = ["switchport mode access"]
 access_vlan = ["switchport access vlan {value}"]
+
+[switch.save]
+command = "copy running-config startup-config"
+question = '(?i:overwrite file)[^\n]*'
+confirmed = '(?i)copy operation was completed successfully'
+check = "show startup-config"

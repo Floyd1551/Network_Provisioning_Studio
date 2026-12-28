@@ -1,5 +1,7 @@
 """Small simulators for devices described by command libraries. Outputs are hand-written, not hardware captures."""
 import re
+from .vendor_demo import memory
+from .vendors import get_driver
 from .vendors.library import compact, spread, vlan_words
 
 
@@ -35,6 +37,7 @@ class ComwareDemo:
 
     def command(self, command):
         self.sent.append(command)
+        if (kept := memory(self, get_driver(self.library), command, self.running)) is not None: return kept
         brief = lambda name: name.replace("Ten-GigabitEthernet", "XGE").replace("GigabitEthernet", "GE")
         if command == "display version": return "HPE Comware Software, Version 7.1.070, Release 3506P02\nCopyright (c) 2010-2020 Hewlett Packard Enterprise Development LP\nHPE 5130-24G-4SFP+ EI uptime is 2 weeks, 1 day, 3 hours, 5 minutes\nSimulated device"
         if command == "display current-configuration": return self.running()
@@ -148,6 +151,7 @@ class SwitchDemo:
 
     def command(self, command):
         self.sent.append(command)
+        if (kept := memory(self, get_driver(self.library), command, self.running)) is not None: return kept
         shown = self.show(command)
         if shown is not None: return shown
         if command in ("configure terminal", "system-view"): self.context = "config"; return ""
@@ -470,3 +474,4 @@ class LantronixDemo:
 
 DEMOS = {"hpe_comware": ComwareDemo, "cisco_aireos": WirelessDemo, "apc_rpdu": PowerDemo, "apc_ups": UpsDemo, "cyberpower_ups": CyberPowerDemo, "opengear": OpengearDemo, "lantronix_slc": LantronixDemo, "hp_procurve": ProCurveDemo, "ruckus_fastiron": FastIronDemo,
          "huawei_vrp": HuaweiDemo, "cisco_smb": SmallBusinessDemo}
+for _ident, _demo in DEMOS.items(): _demo.library = _ident

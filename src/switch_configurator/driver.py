@@ -98,6 +98,7 @@ def parse_device(outputs):
 def field_command(key, value):
     if key == "description": return "description " + value if value else "no description"
     if key == "enabled": return "no shutdown" if value else "shutdown"
+    if key == "mode" and value == "dynamic auto": return "no switchport mode"  # shown for a port that names no mode
     if key == "voice_vlan": return f"switchport voice vlan {value}" if value else "no switchport voice vlan"
     if key == "portfast": return {"enabled": "spanning-tree portfast", "disabled": "spanning-tree portfast disable", "default": "no spanning-tree portfast"}[value]
     if key == "bpduguard": return {"enabled": "spanning-tree bpduguard enable", "disabled": "spanning-tree bpduguard disable", "default": "no spanning-tree bpduguard"}[value]
@@ -121,6 +122,7 @@ def commands(changes: ChangeSet, device: Device):
         if "portfast" in patch and patch["portfast"] != "disabled": result.append(field_command("portfast", patch["portfast"]))
         if patch.get("enabled") is True: result.append("no shutdown")
         result.append("exit")
+    result.extend(f"no vlan {number}" for number in sorted(changes.removed))
     return result + ["end"]
 
 
@@ -136,4 +138,5 @@ def verify(changes, after):
             if not equal: mismatches.append(f"{name} {key}: expected {expected!r}, read {actual!r}")
     for number, name in changes.vlans.items():
         if after.vlans.get(number) != name: mismatches.append(f"VLAN {number}: name/existence mismatch")
+    mismatches += [f"VLAN {number}: still present" for number in changes.removed if number in after.vlans]
     return mismatches

@@ -97,9 +97,8 @@ class PortAndStartupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "declined"): session.service.save_startup(session.snapshot)
         self.assertEqual(router.asked, b"n"); self.assertEqual(session.service.discover().hostname, "LAB-ROUTER")
 
-    def test_only_cisco_offers_saving(self):
-        self.assertFalse(get_driver("juniper_junos").save_command)
-        service = Service(demo_transport("arista_eos"), self.store, driver_id="arista_eos"); device = service.connect()
+    def test_junos_needs_no_saving(self):
+        service = Service(demo_transport("juniper_junos"), self.store, driver_id="juniper_junos"); device = service.connect()
         with self.assertRaises(ValueError): service.save_startup(device)
 
     def test_drifting_clock_line_is_not_a_change(self):

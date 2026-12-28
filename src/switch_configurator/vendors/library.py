@@ -448,6 +448,13 @@ def build(data):
         reads += [rules["running"], rules["status"], *([rules["vlans"]] if "vlans" in rules else []), *neighbors, *addresses]
         for key in ("model", "version"):
             if isinstance(data.get(key), dict): reads.append(data[key]["command"]); patterns.append(data[key]["pattern"])
+        if rule := rules.get("save"):
+            if set(rule) - {"command", "question", "confirmed", "check", "same"} or not {"confirmed", "check"} & set(rule): raise LibraryError("[switch.save] needs a command, and confirmed or check to prove it worked")
+            need(rule, ("command",), "[switch.save]")
+            if not (rule["command"].isascii() and rule["command"].isprintable()): raise LibraryError("[switch.save] command must be a single line of plain text")
+            if "check" in rule: reads.append(rule["check"])
+            patterns += [rule[key] for key in ("question", "confirmed", "same") if key in rule]
+            attributes |= {"save_" + key: value for key, value in rule.items()}
         base = LibrarySwitch
         attributes |= dict(running_command=rules["running"], status_command=rules["status"], vlan_command=rules.get("vlans", ""), trunk_edits=rules.get("trunk_edits", True), neighbor_commands=neighbors,
                            address_commands=addresses, interface_pattern=rules["ports"])

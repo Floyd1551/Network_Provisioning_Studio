@@ -11,7 +11,7 @@ model = 'HW: (?:Stackable )?(\S+)'
 setup = ["skip-page-display"]
 error = '(?im)^\s*(?:Invalid input|Incomplete command|Ambiguous input|Unrecognized command|Error\b)'
 ssh = "ruckus_fastiron"
-persistence = "Changes affect the running configuration only; use write memory on the device to keep them after a restart."
+persistence = "Changes take effect now. A reboot undoes them until they are written to memory."
 
 [switch]
 running = "show running-config"
@@ -62,3 +62,7 @@ member = ["vlan {id}"]
 leave_member = ["exit"]
 untag = ["untagged ethernet {port}"]
 untag_out = ["no untagged ethernet {port}"]
+
+[switch.save]
+command = "write memory"
+check = "show configuration"

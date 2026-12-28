@@ -18,7 +18,7 @@ class Transport(Protocol):
 
 @dataclass
 class LoginRequest:
-    kind: str  # "login" or "enable"
+    kind: str  # "login", "enable", or "setup" when a new device offers its own setup questions
     hostname: str = ""
     asks_username: bool = False
     error: str = ""
@@ -51,7 +51,8 @@ EXOS = r"\*?\s*(?:Slot-\d+\s+)?([\w.-]+)\.\d+\s+#"
 
 def console_state(output):
     """Classify what the console is waiting for, using only the end of its output."""
-    if re.search(r"\[yes/no\]:?\s*$", output, re.I): return "setup", ""
+    if re.search(r"\[yes/no\]:?\s*$|terminate autoinstall\?\s*\[yes\]:?\s*$", output, re.I): return "setup", ""
+    if re.search(r"(?:enter|confirm) enable secret\s*:\s*$", output, re.I): return "newpass", ""
     if re.search(r"press\s+(?:<?return>?|<?enter>?|any key)[^\n]*\s*$", output, re.I): return "gate", ""
     line = output.rsplit("\n", 1)[-1].strip()
     if re.search(r"(?:new|old|current|confirm|re-?type|re-?enter)\b[^\n]*password[^\n]*[:>]$", line, re.I): return "newpass", ""
@@ -171,7 +172,7 @@ class SerialTransport:
         """Advance through login states to a privileged prompt. Never answers setup questions."""
         send = lambda text: self.serial.write(text.encode("utf-8") + b"\r")
         login, asked, gates, enabled = None, {"login": 0, "enable": 0}, 0, False
-        mikrotik = shell = False
+        mikrotik = shell = skipping = False
         sent, error, hostname, expired = None, "", "", False
         boot_end = time.monotonic() + self.boot_limit
         if booting: self._wait_for_boot(boot_end)
@@ -201,7 +202,18 @@ class SerialTransport:
                 self.paged = state == "forti"
                 return
             if state == "newpass": self._need_console("The device wants its password changed before it can be used. Do that in Raw console, then reconnect.")
-            if state == "setup": self._need_console("The device is asking its first-time setup question. Answer it in Raw console, then reconnect.")
+            if state == "setup":
+                message = "The device is asking its first-time setup question. Answer it in Raw console, then reconnect."
+                asks = re.search(r"initial configuration dialog|terminate autoinstall", output[-400:], re.I)
+                if not asks or self.login is None: self._need_console(message)
+                if not skipping:
+                    self._progress("[stage] This device is new or was erased. Waiting for your answer…")
+                    skipping = self.login(LoginRequest("setup")) is not None
+                    if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
+                    if not skipping: self._need_console(message)
+                send("yes" if "terminate" in asks[0].lower() else "no")
+                booting, boot_end = True, time.monotonic() + self.boot_limit
+                continue
             if state == "config": self._need_console("The device is in configuration mode, possibly with someone's unfinished work. Send Ctrl+Z in Raw console, then reconnect.")
             if state == "gate":
                 gates += 1
@@ -240,10 +252,13 @@ class SerialTransport:
                 if state == "username": send(login.username + ("+ct511w4098h" if mikrotik and "+" not in login.username else "")); sent = "username"
                 else: send(login.password); sent = "password"
 
-    def _read_prompt(self, limit=None):
-        """Read to the prompt. Without a limit, long output may continue while data keeps arriving."""
+    def _read_prompt(self, limit=None, question=""):
+        """Read to the prompt. Without a limit, long output may continue while data keeps arriving.
+
+        question is a yes/no question the user has already agreed to. It is answered once.
+        """
         start = last = time.monotonic()
-        output, page = "", 0
+        output, page, before = "", 0, ""
         while time.monotonic() - start < (limit or self.response_limit) and time.monotonic() - last < (limit or self.timeout):
             if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
             chunk = self.serial.read(max(1, self.serial.in_waiting))
@@ -262,11 +277,21 @@ class SerialTransport:
             elif self.prompt_style == "clish": pattern = host + ">"
             elif self.prompt_style == "forti": pattern = host + r"(?: \([^)\n]+\))? [#$]"
             elif self.prompt_style == "mikrotik": pattern = rf"(?:{host} (?:/[^>\n]*)?> ?)+"
-            else: pattern = host + r"(?:\((?:config|conf|vlan|eth|dhcp)[^)\n]*\))?#"
+            else:
+                # Cisco shortens a long name while configuring.
+                brief = rf"(?:{host}|{re.escape(self.hostname[:16])}[\w.-]*)" if len(self.hostname) > 16 else host
+                pattern = rf"(?:{host}|{brief}\((?:config|conf|vlan|eth|dhcp)[^)\n]*\))#"
             if re.search(r"(?:^|\n)" + pattern + r"[ \t]*$", output):
                 # RouterOS repaints its prompt before the answer, so there it counts only once the line is quiet.
                 if self.prompt_style == "mikrotik" and chunk: continue
-                return output
+                return before + output
+            # A log message can be printed after the prompt, and Cisco does not repeat the prompt then.
+            late = None if chunk or self.prompt_style != "hash" else re.search(r"(?:^|\n)" + pattern + r"[ \t]*(?=(?:\n[^\n]*%[A-Z][A-Z0-9_]*-\d-[A-Z0-9_]+:[^\n]*|\n[ \t]*)+$)", output)
+            if late: return before + output[:late.end()]
+            if question and not chunk and re.search(rf"(?:{question})\s*$", output):
+                self.serial.write(b"y\r")
+                before, output, question, last = output + "\n", "", "", time.monotonic()
+                continue
             # Older IOS asks this when startup was written by other software. The user has not agreed to it, so decline.
             if not chunk and re.search(r"\[confirm\]\s*$", output):
                 self.serial.write(b"n")
@@ -294,14 +319,14 @@ class SerialTransport:
                 return True
             except Exception: return False
 
-    def command(self, command):
+    def command(self, command, question="", limit=None):
         if not self.serial or not self.serial.is_open: raise RuntimeError("Serial connection is closed.")
         if any(ord(c) < 32 for c in command): raise ValueError("Send one CLI command at a time.")
         # Drain unsolicited console messages before transmitting. Never discard a pending command response.
         with self.lock:
             self.serial.reset_input_buffer()
             self.serial.write(command.encode("ascii") + b"\r")
-            output = self._read_prompt()
+            output = self._read_prompt(limit, question)
         output = re.sub(r"(?i), next page: Space, next line: [^,\n]*, quit: Control-C", "", output)
         output = re.sub(r"\0 *", "", output)  # FortiOS erases its page marker with spaces
         lines = output.splitlines()
@@ -317,6 +342,14 @@ class SerialTransport:
             lines = [line for line in lines if not re.fullmatch(r"\[edit[^\]]*\]|\{(?:master|backup|primary|secondary)(?::\w+)?\}", line.strip())]
         return "\n".join(lines).strip()
 
+    def answer(self, command, question="", limit=240):
+        """Send a command that is slow or asks one yes/no question the user has agreed to."""
+        return self.command(command, question=question, limit=limit)
+
+    def rename(self, hostname):
+        """The next command changes the device's name, and so its prompt."""
+        self.hostname = hostname
+
     def probe(self, command):
         from .vendors import probes
         if command not in probes(self.prompt_style): raise ValueError("Unsupported identity probe.")
@@ -331,9 +364,11 @@ class SerialTransport:
 class DemoTransport:
     simulated = True
 
-    def __init__(self):
-        self.ports = {}
-        self.vlans = {1: "default", 10: "STAFF", 20: "VOICE", 30: "SECURITY", 99: "MANAGEMENT"}
+    def __init__(self, new=False):
+        """new gives a switch as it is after its configuration was erased."""
+        self.ports, self.host = {}, "Switch" if new else "LAB-ACCESS-01"
+        self.saved, self.domain, self.addresses, self.gateway, self.users, self.lines, self.keys, self.crypto = "", "", {}, "", {}, [], False, True
+        self.vlans = {1: "default"} if new else {1: "default", 10: "STAFF", 20: "VOICE", 30: "SECURITY", 99: "MANAGEMENT"}
         self.context = None
         for number in range(1, 29):
             name = ("GigabitEthernet1/0/" + str(number)) if number <= 24 else ("TenGigabitEthernet1/1/" + str(number - 24))
@@ -343,21 +378,27 @@ class DemoTransport:
             if 9 <= number <= 12: p.config.update(access_vlan=30, description=f"Camera {number - 8}")
             if number > 24: p.config.update(mode="trunk", description="Distribution uplink", native_vlan=99)
             if number in (18, 19, 20): p.config.update(enabled=False, description="Reserved")
+            if new: p = Port(name)
             self.ports[name] = p
 
     def connect(self): pass
     def close(self): pass
 
     def running(self):
-        lines = ["version 17.9", "hostname LAB-ACCESS-01", "!"]
+        lines = ["version 17.9", "hostname " + self.host, "!"] + [f"username {name} privilege 15 secret 9 $9$simulated" for name in self.users]
+        if self.domain: lines.append("ip domain name " + self.domain)
         for number, name in sorted(self.vlans.items()): lines += [f"vlan {number}", f" name {name}", "!"]
         for name, port in self.ports.items():
             lines.append("interface " + name)
             for key, value in port.config.items():
-                if key in ("portfast", "bpduguard") and value == "default": continue
+                if key in ("portfast", "bpduguard") and value == "default" or value == "dynamic auto": continue
                 lines.append(" " + field_command(key, value))
             lines.append("!")
-        return "\n".join(lines + ["end"])
+        for name, address in self.addresses.items(): lines += ["interface " + name, " " + address, "!"]
+        if self.gateway: lines.append(self.gateway)
+        return "\n".join(lines + ["line con 0", "line vty 0 4"] + self.lines + ["line vty 5 15"] + self.lines + ["end"])
+
+    def rename(self, hostname): pass
 
     def command(self, command):
         if command == "show running-config": return self.running()
@@ -384,7 +425,23 @@ class DemoTransport:
             return "\n".join(access + [f"  10    00cc.dd00.{i:04x}    DYNAMIC     Te1/1/1" for i in range(40)])
         if command == "show inventory": return 'NAME: "Switch 1", DESCR: "Demo Catalyst 9300"\nPID: C9300-24P, VID: V01, SN: SIMULATED'
         if command == "show switch": return "Switch# Role Mac Address Priority Version State\n*1 Active 0000.0000.0001 15 V01 Ready"
-        if command == "write memory": return "Building configuration...\n[OK]"
+        if command == "write memory": self.saved = self.running(); return "Building configuration...\n[OK]"
+        if command == "show ip ssh": return ("SSH Enabled - version 2.0" if self.keys else "SSH Disabled - version 1.99\n%Please create RSA keys to enable SSH (and of atleast 768 bits for SSH v2).") if self.crypto else "% Invalid input detected at '^' marker."
+        if m := re.fullmatch(r"hostname (\S+)", command): self.host = m[1]; return ""
+        if m := re.fullmatch(r"username (\S+) privilege 15 secret (\S+)", command): self.users[m[1]] = m[2]; return ""
+        if m := re.fullmatch(r"ip domain-name (\S+)", command): self.domain = m[1]; return ""
+        if re.fullmatch(r"ip (?:default-gateway|route 0\.0\.0\.0 0\.0\.0\.0) \S+", command): self.gateway = command; return ""
+        if command.startswith("crypto key generate rsa ") and self.crypto: self.keys = True; return f"The name for the keys will be: {self.host}.{self.domain}\n\n% The key modulus size is 2048 bits\n% Generating 2048 bit RSA keys, keys will be non-exportable...\n[OK] (elapsed time was 1 seconds)"
+        if command == "ip ssh version 2" and self.crypto: return ""
+        if re.fullmatch(r"line (?:vty|con) [\d ]+", command): self.context = ("line", command); return ""
+        if self.context and self.context[0] == "line" and command in ("login local", "transport input ssh"):
+            if "vty" in self.context[1]: self.lines.append(" " + command)
+            return ""
+        if m := re.fullmatch(r"interface (Vlan\d+)", command): self.context = ("svi", m[1]); return ""
+        if self.context and self.context[0] == "svi" and command.startswith(("ip address ", "no shutdown")):
+            if command != "no shutdown": self.addresses[self.context[1]] = command
+            return ""
+        if m := re.fullmatch(r"no vlan (\d+)", command): self.vlans.pop(int(m[1]), None); return ""
         if command in ("terminal length 0", "terminal width 511", "configure terminal"): return ""
         if command in ("end", "exit"):
             self.context = None
@@ -407,6 +464,7 @@ class DemoTransport:
             existing = config_blocks(self.running())[name]
             if command == "no description": self.ports[name].config["description"] = ""
             elif command == "no switchport voice vlan": self.ports[name].config["voice_vlan"] = 0
+            elif command == "no switchport mode": self.ports[name].config["mode"] = "dynamic auto"
             elif command == "no spanning-tree portfast": self.ports[name].config["portfast"] = "default"
             elif command == "no spanning-tree bpduguard": self.ports[name].config["bpduguard"] = "default"
             else: self.ports[name] = parse_port(name, existing + [command])

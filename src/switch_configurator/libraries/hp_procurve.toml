@@ -11,7 +11,7 @@ model = { command = "show running-config", pattern = '(?m)^; (\S+) Configuration
 setup = ["no page", "terminal width 511"]
 error = '(?im)^\s*(?:(?:Invalid|Incomplete|Ambiguous|Unknown|Inconsistent) (?:input|value|command)|Error\b|Module not present|Maximum number|Unable to|Command (?:failed|rejected))'
 ssh = "hp_procurve"
-persistence = "Changes affect the running configuration only; use write memory on the device to keep them after a restart."
+persistence = "Changes take effect now. A reboot undoes them until they are written to memory."
 
 [switch]
 running = "show running-config"
@@ -57,3 +57,8 @@ leave_member = ["exit"]
 untag = ["untagged {port}"]
 tag = ["tagged {port}"]
 tag_out = ["no tagged {port}"]
+
+[switch.save]
+command = "write memory"  # answers nothing when it works
+check = "show config status"
+same = '(?i)same as the startup'

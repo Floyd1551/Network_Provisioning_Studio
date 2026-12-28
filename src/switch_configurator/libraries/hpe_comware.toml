@@ -10,7 +10,7 @@ version = 'Version\s+([^\s,]+)'
 setup = ["screen-length disable"]
 error = '(?m)^\s*(?:% ?(?:Unrecognized|Incomplete|Ambiguous|Wrong|Too many|Permission)|Permission denied)'
 ssh = "hp_comware"
-persistence = "Changes affect the running configuration only; use save on the device to keep them after a restart."
+persistence = "Changes take effect now. A reboot undoes them until they are written to memory."
 
 [switch]
 running = "display current-configuration"
@@ -64,3 +64,8 @@ access_vlan = ["port access vlan {value}"]
 native_vlan = ["port trunk pvid vlan {value}"]
 clear_allowed = ["undo port trunk permit vlan all"]
 allowed_vlans = ["port trunk permit vlan {value}"]
+
+[switch.save]
+command = "save force"  # force means it asks no question
+confirmed = '(?i)saved? .*successfully|configuration is saved'
+check = "display saved-configuration"

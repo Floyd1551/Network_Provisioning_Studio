@@ -14,6 +14,7 @@ def hostname(text):
 class EOS(Driver):
     id = "arista_eos"
     label = "Arista EOS"
+    save_command, save_confirmed, save_check = "copy running-config startup-config", r"Copy completed successfully", "show startup-config"
     fingerprint = r"\bArista\b"
     status_command = "show interfaces status"
     vlan_command = "show vlan"
@@ -68,6 +69,7 @@ class EOS(Driver):
 
 
 class NXOS(EOS):
+    save_confirmed = r"Copy complete"
     id = "cisco_nxos"
     label = "Cisco NX-OS (standalone)"
     fingerprint = r"Cisco.*(?:NX-OS|Nexus Operating System)"
@@ -78,6 +80,7 @@ class NXOS(EOS):
 
 
 class ArubaCX(Driver):
+    save_command, save_confirmed, save_check = "write memory", r"\[Success\]", "show startup-config"
     id = "aruba_cx"
     label = "HPE Aruba AOS-CX"
     fingerprint = r"\b(?:ArubaOS-CX|AOS-CX)\b"
@@ -149,6 +152,7 @@ class ArubaCX(Driver):
 
 
 class DellOS10(Driver):
+    save_command, save_check = "write memory", "show startup-configuration"
     id = "dell_os10"
     label = "Dell SmartFabric OS10 (Full Switch)"
     fingerprint = r"(?:Dell|SmartFabric).*OS10|OS10 Enterprise"
@@ -217,6 +221,7 @@ class DellOS10(Driver):
 
 
 class JetStream(Driver):
+    save_command, save_check = "copy running-config startup-config", "show startup-config"
     id = "tplink_jetstream"
     label = "TP-Link JetStream (General ports)"
     fingerprint = r"TP-LINK|TP-Link|JetStream"

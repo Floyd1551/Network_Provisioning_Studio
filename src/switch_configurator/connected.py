@@ -7,7 +7,8 @@ MAC = re.compile(r"(?<![\w.:-])(?:[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}|[0-9A-Fa
 ERROR = re.compile(r"(?im)^\s*(?:%(?![A-Z0-9_]+-\d-)|error\b|invalid|unknown command|syntax error|unrecognized|.*\b(?:cdp|lldp) is (?:not enabled|disabled))")
 FIELDS = {"device id": "name", "system name": "name", "chassis id": "chassis", "port id": "port", "platform": "platform",
           "system description": "platform", "ip address": "address", "ip": "address", "ipv4 address": "address",
-          "management address": "address", "management address value": "address", "local intf": "local", "local port id": "local", "local port": "local"}
+          "management address": "address", "management address value": "address", "local intf": "local", "local port id": "local", "local port": "local",
+          "system capabilities": "abilities", "enabled capabilities": "abilities", "capabilities": "abilities"}
 EMPTY = {"", "-", "--", "n/a", "null", "not advertised", "- not advertised", "not received"}
 
 
@@ -85,6 +86,7 @@ def detail_records(text, lookup):
         if key.lower() == "local port": local = lookup.port(value) or "?"; start(local); continue
         if key.strip().lower() == "device id" or (name == "chassis" and "chassis" in record): start(local)
         value = value_of(value)
+        if name == "platform" and (told := re.search(r", +Capabilities: *(.+)", value)): record.setdefault("abilities", told[1].strip())
         if name == "platform": value = value.split(",  Capabilities")[0].split(", Capabilities")[0][:80]
         if name == "local": value = lookup.port(value) or "?"
         pending = name if name == "platform" and not value else None
@@ -144,13 +146,13 @@ def merge(records):
     result = {}
     for record in records:
         name = re.sub(r"\([\w-]+\)$", "", record.get("name") or record.get("chassis") or record.get("port") or "Unknown device")
-        item = Neighbor(name, record.get("port", ""), record.get("platform", ""), record.get("address", ""))
+        item = Neighbor(name, record.get("port", ""), record.get("platform", ""), record.get("address", ""), record.get("abilities", ""))
         found = result.setdefault(record["local"], [])
         host = lambda n: n.name.split(".")[0].lower() if not MAC.fullmatch(n.name) else n.name.lower()
         same = next((n for n in found if host(n) == host(item) or (n.address and n.address == item.address)
                      or (len(host(n)) >= 20 or len(host(item)) >= 20) and (host(n).startswith(host(item)) or host(item).startswith(host(n)))), None)
         if same is None: found.append(item); continue
-        for key in ("port", "platform", "address"):
+        for key in ("port", "platform", "address", "abilities"):
             if not getattr(same, key): setattr(same, key, getattr(item, key))
     return result
 

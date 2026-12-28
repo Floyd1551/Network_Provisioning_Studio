@@ -23,6 +23,20 @@ def demo_transport(driver_id):
     raise ValueError("There is no simulator for this library. Connect it to a real device.")
 
 
+SAVED = {"arista_eos": "Copy completed successfully.", "cisco_nxos": "[########################################] 100%\nCopy complete.", "aruba_cx": "Copying configuration: [Success]",
+         "extreme_exos": "Saving configuration................................. done!\nConfiguration saved to primary.cfg successfully.",
+         "hpe_comware": "Validating file. Please wait....\nSaved the current configuration to mainboard device successfully."}
+
+
+def memory(demo, driver, command, running):
+    """Answer a save or a look at the saved configuration. Brands without a known answer stay silent, and are checked by reading back."""
+    if command and command == driver.save_command: demo.saved = running(); return SAVED.get(driver.id, "")
+    if not command or command != driver.save_check: return None
+    saved = getattr(demo, "saved", "")
+    if driver.save_same: return "Running configuration is the same as the startup configuration." if saved == running() else "Running configuration has been changed and needs to be saved."
+    return "Startup configuration:\n" + saved
+
+
 class VendorDemoTransport:
     simulated = True
 
@@ -76,6 +90,7 @@ class VendorDemoTransport:
 
     def command(self, command):
         self.sent.append(command)
+        if (kept := memory(self, self.driver, command, lambda: self.running)) is not None: return kept
         if command == self.driver.version_command: return self.outputs[command]
         if command == "show version" and self.driver.id == "tplink_jetstream": return "% Invalid command"
         if command in self.driver.setup: return ""

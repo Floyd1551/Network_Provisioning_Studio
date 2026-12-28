@@ -21,6 +21,8 @@ def port_list(expression, known):
 
 
 class ExtremeEXOS(Driver):
+    save_command, save_question = "save configuration", r"save configuration to [^\n]*\((?i:y/n)\)\s*:?"
+    save_confirmed = r"(?i)saved to \S+ successfully|Saving configuration[^\n]*done!"
     id = "extreme_exos"
     label = "Extreme Switch Engine / EXOS"
     fingerprint = r"ExtremeXOS|Switch Engine"

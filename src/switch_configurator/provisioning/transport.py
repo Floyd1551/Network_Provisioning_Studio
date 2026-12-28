@@ -38,7 +38,8 @@ class SSHTransport:
             else:
                 host = re.split(r"\s|\(", prompt.rstrip("#> "))[0]
                 if not host: raise RuntimeError("Unsupported SSH prompt.")
-                self.pattern = r"(?m)^" + re.escape(host) + r"(?:\s*\([^\r\n)]*\))?\s*[#>]\s*$"
+                brief = re.escape(host) if len(host) <= 16 else re.escape(host[:16]) + r"[\w.-]*"  # Cisco shortens a long name while configuring
+                self.pattern = rf"(?m)^(?:{re.escape(host)}|{brief}\s*\([^\r\n)]*\))\s*[#>]\s*$"
         except Exception:
             self.close()
             raise
@@ -50,6 +51,14 @@ class SSHTransport:
         if any(ord(c) < 32 for c in command): raise ValueError("Only one CLI command per request.")
         return self.connection.send_command(command, expect_string=self.pattern, read_timeout=90,
                                             strip_prompt=True, strip_command=True)
+
+    def answer(self, command, question="", limit=240):
+        """Send a command that is slow or asks one yes/no question the user has agreed to."""
+        if not self.connection: raise RuntimeError("SSH is disconnected.")
+        options = dict(read_timeout=limit, strip_prompt=True, strip_command=True)
+        output = self.connection.send_command(command, expect_string=self.pattern + (rf"|(?:{question})\s*$" if question else ""), **options)
+        if question and re.search(rf"(?:{question})\s*$", output): output += "\n" + self.connection.send_command("y", expect_string=self.pattern, **options)
+        return output
 
     def close(self):
         if self.connection:

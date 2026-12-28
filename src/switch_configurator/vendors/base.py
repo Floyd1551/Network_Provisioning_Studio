@@ -61,9 +61,13 @@ class Driver:
     address_commands = ()  # alternatives; the first one the device accepts is used
     capabilities = CORE
     interface_pattern = r"(?!)"
-    persistence = "Changes affect running-config only; startup-config is not saved."
+    persistence = "Changes take effect now. A reboot undoes them until they are written to memory."
     experimental = True
     save_command = ""  # keeps the running configuration after a reboot
+    save_question = ""  # the yes/no question the save asks, answered only because the user approved the save
+    save_confirmed = r"(?!)"  # text that proves it was saved
+    save_check = ""  # otherwise, read this and compare it with the running configuration
+    save_same = ""  # or look for this in its answer
     kind = "switch"
     prompt = ""  # libraries name the prompt style their family uses
     ssh = ""
@@ -148,8 +152,7 @@ class CiscoIOS(Driver):
     capabilities = frozenset(Port("unused").config)
     interface_pattern = Device.__dataclass_fields__["interface_pattern"].default
     experimental = False
-    save_command = "write memory"
-    persistence = "Changes affect the running configuration only. Use Save to startup to keep them after a reboot."
+    save_command, save_confirmed = "write memory", r"\[OK\]"
 
     def matches(self, text):
         return super().matches(text) and not re.search(r"NX-OS|Nexus Operating", text, re.I)

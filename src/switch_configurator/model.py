@@ -55,6 +55,7 @@ class Neighbor:
     port: str = ""
     platform: str = ""
     address: str = ""
+    abilities: str = ""  # what it says it is, such as "Router Switch" or "B, R"
 
 
 @dataclass
@@ -96,7 +97,7 @@ class Device:
     platform: str = "Cisco IOS / IOS-XE"
     capabilities: frozenset = field(default_factory=lambda: frozenset(Port("unused").config))
     interface_pattern: str = r"(?:GigabitEthernet|TenGigabitEthernet|FastEthernet|TwoGigabitEthernet|FortyGigabitEthernet|HundredGigE)\d+(?:/\d+){1,2}"
-    persistence: str = "Changes affect running-config only; startup-config is not saved."
+    persistence: str = "Changes take effect now. A reboot undoes them until they are written to memory."
     aliases: dict = field(default_factory=dict)  # short port-type names used in tables, in lower case
     links: dict = field(default_factory=dict)  # how to read this family's neighbor and address tables
 
@@ -105,14 +106,22 @@ class Device:
 class ChangeSet:
     ports: dict[str, dict] = field(default_factory=dict)
     vlans: dict[int, str] = field(default_factory=dict)
+    removed: list[int] = field(default_factory=list)  # VLANs to delete, used when undoing their creation
+
+    def __bool__(self): return bool(self.ports or self.vlans or self.removed)
 
     def validate(self, device: Device):
-        if not self.ports and not self.vlans:
+        if not self:
             raise ValueError("Stage at least one change first.")
         for number, name in self.vlans.items():
             vlan_id(number, device.driver_id in ("cisco_ios", "cisco_nxos"))
             if not name or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name):
                 raise ValueError("VLAN names need 1–32 letters, numbers, underscores or hyphens.")
+        for number in self.removed:
+            if device.driver_id != "cisco_ios": raise ValueError(f"{device.platform}: deleting a VLAN is not supported here.")
+            if number not in device.vlans or number == 1 or number in self.vlans or 1002 <= number <= 1005: raise ValueError(f"VLAN {number} cannot be deleted.")
+            used = [name for name, port in device.ports.items() if number in [(port.config | self.ports.get(name, {})).get(key) for key in ("access_vlan", "voice_vlan", "native_vlan")]]
+            if used: raise ValueError(f"VLAN {number} is still used by {', '.join(used[:3])}.")
         allowed = {"description", "enabled", "mode", "access_vlan", "voice_vlan", "native_vlan",
                    "allowed_vlans", "poe", "speed", "duplex", "portfast", "bpduguard"}
         for name, patch in self.ports.items():
@@ -137,6 +146,7 @@ class ChangeSet:
                                "speed": ("auto", "10", "100", "1000"), "duplex": ("auto", "full", "half"),
                                "portfast": ("default", "enabled", "disabled"),
                                "bpduguard": ("default", "enabled", "disabled")}
+                    if key == "mode" and device.driver_id == "cisco_ios": options["mode"] += ("dynamic auto", "dynamic desirable")  # only undo asks for these
                     if value not in options[key]: raise ValueError(f"Invalid {key}.")
             desired = device.ports[name].config | patch
             if desired["mode"] == "trunk" and desired["portfast"] == "enabled":
