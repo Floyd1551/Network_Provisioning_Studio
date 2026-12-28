@@ -20,6 +20,8 @@ Version 0.5 added **Network services**: seven IOS/IOS-XE scenarios for DNS, NTP,
 
 Used enterprise switches are cheap and good, but hard to configure without training. This app lets you plug in a cable, see the ports, change them and undo mistakes, and it lets experienced people do the same work faster. Changes are **staged**, then **running**, then **written to memory** once you are happy. See [the change workflow](docs/CHANGE_WORKFLOW.md), which also covers first-time setup, the network plan and problem reports.
 
+**New here?** Follow the [illustrated how-to guide](docs/HOW_TO.md).
+
 ## Run
 
 From PowerShell in this directory, with Python 3.11+ installed:
