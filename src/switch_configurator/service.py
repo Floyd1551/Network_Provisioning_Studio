@@ -2,7 +2,9 @@ import difflib
 import re
 from dataclasses import dataclass
 from .connected import ERROR, Links, attach, read_links
-from .vendors import get_driver, identify
+from .vendors.library import Equipment
+from .model import ChangeSet
+from .vendors import get_driver, identify, probes
 
 @dataclass
 class Preview:
@@ -40,19 +42,19 @@ class Service:
             self.transport.connect()
             self.log("[stage] Identifying device OS…")
             # Only read-only identity probes precede platform-specific session setup.
-            probes = (self.driver.version_command,) if self.driver else ("show version", "show system-info")
-            for command in probes:
+            style = getattr(self.transport, "prompt_style", None)
+            for command in (self.driver.version_command,) if self.driver else probes(style):
                 self.log("> " + command)
                 output = getattr(self.transport, "probe", self.transport.command)(command)
                 self.log(output)
                 if self.driver:
                     if not self.driver.matches(output): raise ValueError(f"Device identity does not match selected {self.driver.label}.")
                     break
-                detected = identify(output)
+                detected = identify(output, command)
                 if detected:
                     self.driver = detected
                     break
-            if self.driver is None: raise ValueError("Unknown or unsupported switch OS. Select the correct platform or use raw console; no configuration was sent.")
+            if self.driver is None: raise ValueError("Unknown or unsupported device OS. Select the correct platform or use raw console; no configuration was sent.")
             self.log("Platform: " + self.driver.label)
             if self.driver.id == "juniper_junos" and hasattr(self.transport, "timeout"):
                 self.transport.timeout = max(self.transport.timeout, 90)
@@ -70,6 +72,7 @@ class Service:
         return self.driver.parse(outputs)
 
     def read_connected(self, device):
+        if isinstance(device, Equipment): return Connected(Links(None, None), {})
         outputs, problem, lost, answers = {}, "", False, {"neighbor": [], "address": []}
         try:
             self.log("[stage] Reading neighbors…")
@@ -89,6 +92,7 @@ class Service:
     def discover_all(self):
         """Full discovery including what is connected, for evidence captures."""
         device = self.discover()
+        if isinstance(device, Equipment): return device
         found = self.read_connected(device)
         if found.lost: raise RuntimeError("The device stopped answering: " + found.problem)
         attach(device, found.links); device.evidence |= found.outputs
@@ -149,3 +153,29 @@ class Service:
             raise RuntimeError(f"Deployment failed; changes may be partial.\n{error}\nEvidence: {path}\nRefresh before making further changes.") from error
         finally:
             self.log = original_log
+
+    def act(self, plan):
+        """Carry out one reviewed equipment action, and read the device again to see whether it worked."""
+        if self.driver is None or self.driver.id != plan.device.driver_id: raise RuntimeError("This change belongs to another device; review it again.")
+        self.log("[stage] Checking that nothing has changed…")
+        key = next(t.key for t in plan.device.layout if t.title == plan.action.table)
+        now = {row[key]: row for row in self.discover().tables[plan.action.table]}
+        columns = {name for command in plan.action.commands for name in re.findall(r"\{(\w+)\}", command)} - {"value"} | {plan.action.prove or key}
+        # Counters such as connected clients may move; only what the command relies on must be the same.
+        if any(row[key] not in now or any(now[row[key]][c] != row[c] for c in columns) for row in plan.rows): raise RuntimeError("The device changed since you reviewed this. Nothing was sent; refresh and review again.")
+        path = self.store.begin(plan.device, ChangeSet({row[key]: {plan.action.label: plan.value} for row in plan.rows}), plan.commands)
+        transcript, original, after = [], self.log, None
+        def capture(text): transcript.append(text); original(text)
+        self.log = capture
+        try:
+            for command in plan.commands: self.execute(command)
+            after = self.discover()
+            problems = self.driver.check(plan, after)
+            if problems: raise RuntimeError("The device accepted the command, but its state does not show the change:\n" + "\n".join(problems))
+        except Exception as error:
+            capture("FAILED / PARTIAL: " + str(error))
+            self.store.finish(path, "failed / possibly partial", "\n".join(transcript), after)
+            raise RuntimeError(f"{plan.action.label} failed or was only partly done.\n{error}\nEvidence: {path}") from error
+        finally: self.log = original
+        self.store.finish(path, "verified" if plan.action.prove else "sent; not verified", "\n".join(transcript), after)
+        return after

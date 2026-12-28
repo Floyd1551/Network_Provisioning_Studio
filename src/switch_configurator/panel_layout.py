@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import re
 from .model import natural_key
 
-SHORT = (("TenGigabitEthernet", "Te"), ("TwoGigabitEthernet", "Tw"), ("FortyGigabitEthernet", "Fo"), ("ten-gigabitEthernet ", "Te"),
+SHORT = (("Ten-GigabitEthernet", "XGE"), ("Twenty-FiveGigE", "WGE"), ("FortyGigE", "FGE"), ("TenGigabitEthernet", "Te"), ("TwoGigabitEthernet", "Tw"), ("FortyGigabitEthernet", "Fo"), ("ten-gigabitEthernet ", "Te"),
          ("gigabitEthernet ", "Gi"), ("fastEthernet ", "Fa"), ("GigabitEthernet", "Gi"), ("FastEthernet", "Fa"), ("HundredGigE", "Hu"),
          ("Ethernet", "Eth"), ("ethernet", "Eth"))
 STANDARD = {8, 12, 16, 24, 32, 36, 48, 64}

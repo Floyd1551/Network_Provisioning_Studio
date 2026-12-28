@@ -13,9 +13,8 @@ def run(report: Path):
         from .app import Window, STYLE
         from .storage import Store
         from .service import Service
-        from .transport import DemoTransport
-        from .vendor_demo import VendorDemoTransport
-        from .vendors import DRIVERS
+        from .vendor_demo import demo_transport
+        from .vendors import DRIVERS, EQUIPMENT
         from .provisioning.drivers import DRIVERS as ROUTERS
         from .provisioning.demo import Demo
         from .provisioning.service import ProvisioningService
@@ -34,11 +33,14 @@ def run(report: Path):
         with tempfile.TemporaryDirectory(prefix="network-studio-smoke-") as directory:
             store = Store(directory)
             for ident in DRIVERS:
-                transport = DemoTransport() if ident == "cisco_ios" else VendorDemoTransport(ident)
+                transport = demo_transport(ident)
                 service = Service(transport, store, driver_id=ident)
                 assert service.connect().ports, ident
                 transport.close()
                 results["checks"].append("Switch discovery: " + ident)
+            for ident in EQUIPMENT:
+                assert Service(demo_transport(ident), store).connect().tables, ident
+                results["checks"].append("Equipment discovery: " + ident)
             for ident in ROUTERS:
                 service = ProvisioningService(ident, Demo(ident), store)
                 assert service.connect().hostname, ident

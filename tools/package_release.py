@@ -17,6 +17,7 @@ subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "
                 "--name", name, "--paths", str(root / "src"), "--specpath", str(root / "build"),
                 "--icon", str(root / "src/switch_configurator/assets/app.ico"),
                 "--add-data", str(root / "src/switch_configurator/assets") + ";switch_configurator/assets",
+                "--add-data", str(root / "src/switch_configurator/libraries") + ";switch_configurator/libraries",
                 "--collect-submodules", "netmiko", "--copy-metadata", "netmiko", str(root / "launcher.py")], cwd=root, check=True)
 folder = root / "dist" / name
 shutil.copytree(root / "docs", folder / "docs", dirs_exist_ok=True)

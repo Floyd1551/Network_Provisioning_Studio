@@ -63,6 +63,9 @@ class Driver:
     interface_pattern = r"(?!)"
     persistence = "Changes affect running-config only; startup-config is not saved."
     experimental = True
+    kind = "switch"
+    prompt = ""  # libraries name the prompt style their family uses
+    ssh = ""
 
     @property
     def required(self):

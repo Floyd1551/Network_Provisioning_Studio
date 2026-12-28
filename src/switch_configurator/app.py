@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSize, QRectF
 from PySide6.QtGui import QColor, QFont, QPen, QPainter, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QSplitter,
+    QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QSplitter, QStackedWidget,
     QListWidget, QListWidgetItem, QAbstractItemView, QDialog, QDialogButtonBox,
     QFormLayout, QCheckBox, QMessageBox, QInputDialog, QScrollArea, QGroupBox,
     QStyledItemDelegate, QStyle)
@@ -16,7 +16,8 @@ from .model import ChangeSet, PROFILES, natural_key
 from .transport import DemoTransport, SerialTransport
 from .service import Service
 from .storage import Store
-from .vendors import DRIVERS, get_driver
+from .vendors.library import Equipment, read_only
+from .vendors import DRIVERS, EQUIPMENT, get_driver, load_libraries
 from . import __version__
 from .activity import Activity, PortScan, Task
 from .autoconnect import AutoConnect
@@ -314,6 +315,7 @@ class Window(QMainWindow):
         self.platform = QComboBox()
         self.platform.addItem("Auto-detect device OS", "auto")
         for ident, cls in DRIVERS.items(): self.platform.addItem(cls.label, ident)
+        for ident, cls in EQUIPMENT.items(): self.platform.addItem(cls.label, ident)
         platform_row.addWidget(self.platform)
         platform_row.addWidget(self.auto_check)
         platform_row.addWidget(self.ignore_button)
@@ -368,7 +370,11 @@ class Window(QMainWindow):
         self.preview_button = button("Review and apply…", self.preview_changes, True)
         for widget in (self.vlan_button, self.clear_button, self.preview_button): staged.addWidget(widget)
         work.addLayout(staged)
-        self.tabs.addTab(workspace, "Switch workspace")
+        from .equipment_ui import EquipmentView
+        self.equipment = EquipmentView()
+        self.equipment.requested.connect(self.equipment_action)
+        self.workspaces = QStackedWidget(); self.workspaces.addWidget(workspace); self.workspaces.addWidget(self.equipment)
+        self.tabs.addTab(self.workspaces, "Device workspace")
         console = QWidget()
         console_layout = QVBoxLayout(console)
         console_layout.addWidget(label("Live commands and responses. Terminal commands bypass modeled verification; refresh after manual edits.", "muted"))
@@ -628,6 +634,7 @@ class Window(QMainWindow):
         device, found = result
         self.reading = False
         if device is not self.device or self.closing: return
+        if isinstance(device, Equipment): self.connection_activity.end(self.ready_text); return
         if found.lost:
             port = self.live_port
             self.disconnected("The device stopped answering while its neighbors were being read.")
@@ -683,7 +690,7 @@ class Window(QMainWindow):
         self.status.setText("Operation failed — inspect console and refresh before editing.")
         self.transcript.appendPlainText("ERROR: " + message)
         self.device = None
-        self.ports.clear()
+        self.render_ports()
         self.metrics.setText("Device state unavailable — reconnect or refresh")
         self.update_history()
         QMessageBox.critical(self, "Operation failed", message)
@@ -701,6 +708,7 @@ class Window(QMainWindow):
         self.ignore_button.setText("Stop ignoring" if port and port.key in self.auto.ignored else "Ignore port")
         self.terminal_button.setEnabled(not self.busy and self.source.currentData() is not None)
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
+        self.equipment.setEnabled(available)
         for widget in (self.vlan_button, self.wizard_button): widget.setEnabled(available)
         for widget in (self.ports, self.view, self.search): widget.setEnabled(available or (self.device is not None and self.reading))
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
@@ -725,7 +733,7 @@ class Window(QMainWindow):
             if driver_id != port.platform:
                 QMessageBox.warning(self, "Platform mismatch", "The selected platform must match the saved SSH device. Load its connection again.")
                 return
-            types = {"cisco_ios": "cisco_ios", "cisco_nxos": "cisco_nxos", "arista_eos": "arista_eos", "aruba_cx": "aruba_aoscx", "juniper_junos": "juniper_junos", "extreme_exos": "extreme_exos", "dell_os10": "dell_os10", "tplink_jetstream": "tplink_jetstream"}
+            types = {"cisco_ios": "cisco_ios", "cisco_nxos": "cisco_nxos", "arista_eos": "arista_eos", "aruba_cx": "aruba_aoscx", "juniper_junos": "juniper_junos", "extreme_exos": "extreme_exos", "dell_os10": "dell_os10", "tplink_jetstream": "tplink_jetstream"} | {ident: cls.ssh for ident, cls in DRIVERS.items() if cls.ssh}
             try: credentials = self.saved_devices.inventory.connection_credentials(port) or {}
             except Exception as error:
                 QMessageBox.warning(self, "Credential store unavailable", str(error))
@@ -741,8 +749,11 @@ class Window(QMainWindow):
         elif port: transport = self.new_transport(port, self.selected_baud(), 60 if driver_id == "juniper_junos" else 30)
         elif driver_id in ("auto", "cisco_ios"): transport = DemoTransport()
         else:
-            from .vendor_demo import VendorDemoTransport
-            transport = VendorDemoTransport(driver_id)
+            from .vendor_demo import demo_transport
+            try: transport = demo_transport(driver_id)
+            except ValueError as error:
+                QMessageBox.information(self, "No simulator", str(error))
+                return
         if self.service: self.service.transport.close()
         self.device = None
         self.changes = ChangeSet()
@@ -797,18 +808,47 @@ class Window(QMainWindow):
         self.ready_text = "Ready — " + device.hostname + ". Discovery completed; select ports to configure." + note
         self.connection_activity.end(self.ready_text)
         self.session.setText("SIMULATED SESSION" if self.service.transport.simulated else "LIVE SESSION")
+        if isinstance(device, Equipment):
+            self.ready_text = "Ready — " + device.hostname + "." + note
+            self.connection_activity.end(self.ready_text)
+            self.metrics.setText("   /   ".join((device.hostname, device.model, device.version)) + "    •    " + "    •    ".join(f"{title}: {len(rows)}" for title, rows in device.tables.items()))
+            self.status.setText("State refreshed. " + "; ".join(device.warnings))
+            self.show_device(device)
+            return
         up = sum(port.status == "connected" for port in device.ports.values())
         self.metrics.setText(f"{device.hostname}   /   {device.model}   /   {device.version}    •    {up}/{len(device.ports)} linked    •    {len(device.vlans)} VLANs")
         self.status.setText("State refreshed. " + ("; ".join(device.warnings) if device.warnings else "Select ports to begin."))
         self.show_device(device)
 
     def show_device(self, device):
+        if isinstance(device, Equipment):
+            self.inventory.setPlainText(device.running)
+            self.render_ports()
+            return
         known = {(n.name, n.port) for port in device.ports.values() for n in port.neighbors}
         macs = {a.mac for port in device.ports.values() for a in port.addresses or ()}
         read = any(port.addresses is not None or port.neighbors for port in device.ports.values())
         self.chassis.setText(f"SWITCH PORTS  /  {device.model}  /  {device.platform}" + (f"  /  {len(known)} NEIGHBORS, {len(macs)} LEARNED ADDRESSES" if read else ""))
         self.inventory.setPlainText("\n\n".join(f"> {cmd}\n{output}" for cmd, output in device.evidence.items()))
         self.render_ports()
+
+    def equipment_action(self, action_id, keys):
+        """Review one library action, then send it and read the device again."""
+        if self.busy or not isinstance(self.device, Equipment): return
+        from .equipment_ui import ActionReview
+        action, value = next(a for a in self.device.actions if a.id == action_id), ""
+        if action.prompt:
+            value, ok = QInputDialog.getText(self, action.label.rstrip("…"), action.prompt)
+            if not ok: return
+        try: plan = self.service.driver.plan(self.device, action_id, keys, value.strip())
+        except ValueError as error:
+            QMessageBox.warning(self, "Cannot make this change", str(error))
+            return
+        if ActionReview(plan, self.service.transport.simulated, self).exec() != QDialog.DialogCode.Accepted: return
+        def done(device):
+            self.discovered(device); self.update_history()
+            self.connection_activity.end(action.label.rstrip("…") + (": done and confirmed." if action.prove else ": sent. Check the equipment itself."))
+        self.run(action.label.rstrip("…") + "…", lambda: self.service.act(plan), done)
 
     def refresh(self):
         if self.service: self.run_device("Reading device state…", self.service.discover, self.discovered)
@@ -849,7 +889,7 @@ class Window(QMainWindow):
     def capture_lab_evidence(self):
         if self.busy or self.provisioning.busy or self.firewall_api.busy: return
         choices = {}
-        if self.device and self.service: choices["Switch: " + self.device.hostname] = (self.service, self.discovered, False)
+        if self.device and self.service: choices["Connected device: " + self.device.hostname] = (self.service, self.discovered, False)
         if self.provisioning.snapshot and self.provisioning.service:
             choices["Router / firewall: " + self.provisioning.snapshot.hostname] = (self.provisioning.service, self.provisioning.discovered, True)
         if not choices:
@@ -872,6 +912,10 @@ class Window(QMainWindow):
     def render_ports(self):
         selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.ports.selectedItems()}
         self.ports.clear()
+        other = isinstance(self.device, Equipment)
+        self.workspaces.setCurrentIndex(int(other))
+        if other: self.equipment.show_device(self.device); self.update_controls(); return
+        self.equipment.clear()
         if not self.device: return
         view = self.view.currentIndex()
         values = list(self.device.ports.values())
@@ -1042,12 +1086,12 @@ class Window(QMainWindow):
         if self.busy or not self.service: return
         command = self.raw.text().strip()
         if not command: return
-        if not command.startswith("show "):
-            QMessageBox.information(self, "Managed console", "This activity panel supports read-only show commands. Use the reviewed deployment workflow for changes, or open Raw console for a manual session.")
+        if not read_only(command):
+            QMessageBox.information(self, "Managed console", "This activity panel supports read-only commands such as show and display. Use the reviewed deployment workflow for changes, or open Raw console for a manual session.")
             return
         # Block shell escapes, control characters, and pipe extensions in this read-only console.
         if any(ord(c) < 32 or ord(c) > 126 for c in command) or any(c in command for c in "|;?"):
-            QMessageBox.warning(self, "Unsupported terminal input", "Enter one show command without pipes or control characters.")
+            QMessageBox.warning(self, "Unsupported terminal input", "Enter one read-only command without pipes or control characters.")
             return
         self.raw.clear()
         self.run("Reading console response…", lambda: self.service.execute(command), lambda _: self.status.setText("Console command completed."))
@@ -1100,8 +1144,10 @@ def main():
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
     data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "VisualSwitchConfigurator"
+    problems = load_libraries(data / "libraries")
     window = Window(Store(data), auto_connect=True)
     window.show()
+    if problems: QMessageBox.warning(window, "Command library not loaded", "These files in the libraries folder were skipped:\n\n" + "\n".join(problems))
     sys.exit(app.exec())
 
 

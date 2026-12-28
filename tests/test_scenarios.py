@@ -5,7 +5,7 @@ from switch_configurator.model import ChangeSet
 from switch_configurator.storage import Store
 from switch_configurator.service import Service
 from switch_configurator.transport import DemoTransport
-from switch_configurator.vendor_demo import VendorDemoTransport
+from switch_configurator.vendor_demo import demo_transport
 from switch_configurator.vendors import DRIVERS as SWITCH_DRIVERS
 from switch_configurator.provisioning.model import Intent
 from switch_configurator.provisioning.drivers import DRIVERS
@@ -45,7 +45,7 @@ class ScenarioTests(unittest.TestCase):
         for platform in SWITCH_DRIVERS:
             for scenario in SWITCH_SCENARIOS:
                 with self.subTest(platform=platform, scenario=scenario.id), tempfile.TemporaryDirectory() as directory:
-                    demo = DemoTransport() if platform == "cisco_ios" else VendorDemoTransport(platform)
+                    demo = demo_transport(platform)
                     service = Service(demo, Store(directory), driver_id=platform)
                     device = service.connect()
                     name = list(device.ports)[1] if scenario.id == "uplink" else next(iter(device.ports))

@@ -45,11 +45,15 @@ RC2 removes Demo from the connection choices. Simulated adapters remain availabl
 - **Moved or unplugged cables** end the session. Staged changes return if the same device comes back with the same configuration. The app checks the link for 10 minutes after your last operation, then stops so the device can log itself out.
 - **Disconnect** releases the port for other programs. **Ignore port** excludes one adapter, and **Connect automatically** turns the feature off. Bluetooth, built-in ports and common maker boards are never opened automatically.
 
-To connect by hand, select a port and choose **Connect**. Leave the speed on Auto, or pick one to skip detection. Automatic connection covers the switch platforms; routers and firewalls still use SSH or HTTPS.
+To connect by hand, select a port and choose **Connect**. Leave the speed on Auto, or pick one to skip detection. Automatic connection covers switches, Cisco AireOS wireless controllers and APC rack power strips; routers and firewalls still use SSH or HTTPS.
 
 A visible activity bar and persistent stage messages report scanning, opening the connection, waiting for a console prompt, identifying the OS and reading configuration. Completed scans, successful discovery and errors remain visible. Routers/firewalls use SSH and Firewall APIs use HTTPS; both display operation feedback.
 
 After discovery, select ports or use a provisioning wizard to stage changes, inspect the native commands and approve deployment. Physical-device qualification remains pending.
+
+## Command libraries and other devices
+
+Each brand's own commands can be described in a [command library](docs/COMMAND_LIBRARIES.md), a text file the app loads at start. HPE/H3C Comware switches, Cisco AireOS wireless controllers and APC rack power strips work this way. Devices that are not switches show cards for what they contain, such as outlets or access points, with their own reviewed actions.
 
 ## Connect a real switch
 

@@ -34,6 +34,10 @@ class Login:
 
 HASH = r"([\w.-]+)#"
 JUNOS = r"([\w.-]+@[\w.-]+)>"
+ANGLE = r"<([\w.-]+)>"
+PAREN = r"\(([^()\n]+)\) >"
+APC = r"((?i:apc))>"
+READY = ("junos", "exos", "hash", "angle", "paren", "apc")
 EXOS = r"\*?\s*(?:Slot-\d+\s+)?([\w.-]+)\.\d+\s+#"
 
 
@@ -42,14 +46,14 @@ def console_state(output):
     if re.search(r"\[yes/no\]:?\s*$", output, re.I): return "setup", ""
     if re.search(r"press\s+(?:<?return>?|<?enter>?|any key)[^\n]*\s*$", output, re.I): return "gate", ""
     line = output.rsplit("\n", 1)[-1].strip()
-    for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH)):
+    for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH), ("angle", ANGLE), ("paren", PAREN), ("apc", APC)):
         match = re.fullmatch(pattern, line)
         if match and not (style == "hash" and set(match[1]) <= set("-_.")): return style, match[1]
     if re.fullmatch(r"\S+\((?:config|conf)[^)\n]*\)#|[\w.-]+@[\w.-]+#", line): return "config", ""
     match = re.fullmatch(r"([\w.-]+)>", line)
     if match: return "user", match[1]
-    if re.search(r"password(?: for [^\n:]*)?:$", line, re.I): return "password", ""
-    match = re.search(r"(?:([\w.-]+) )?\b(?:user ?name|login|user):$", line, re.I)
+    if re.search(r"password(?: for [^\n:]*)?\s*:$", line, re.I): return "password", ""
+    match = re.search(r"(?:([\w.-]+) )?\b(?:user ?name|login|user)\s*:$", line, re.I)
     if match: return "username", match[1] or ""
     return None, ""
 
@@ -174,7 +178,7 @@ class SerialTransport:
                     self.no_reply = True
                     raise TimeoutError(f"{self.port} at {self.baud} baud: No console data. Check the cable, the device power and the baud rate.")
                 self._need_console("The device answered, but its prompt was not recognized. Continue in Raw console.")
-            if state in ("junos", "exos", "hash"):
+            if state in READY:
                 self.hostname, self.prompt_style = host, state
                 return
             if state == "setup": self._need_console("The device is asking its first-time setup question. Answer it in Raw console, then reconnect.")
@@ -228,6 +232,9 @@ class SerialTransport:
             host = re.escape(self.hostname)
             if self.prompt_style == "junos": pattern = host + r"[>#]"
             elif self.prompt_style == "exos": pattern = r"\*?\s*(?:Slot-\d+\s+)?" + host + r"\.\d+\s+#"
+            elif self.prompt_style == "angle": pattern = rf"(?:<{host}>|\[[~*]?{host}(?:-[^\]\n]+)?\])"
+            elif self.prompt_style == "paren": pattern = rf"\({host}\) >"
+            elif self.prompt_style == "apc": pattern = host + ">"
             else: pattern = host + r"(?:\((?:config|conf)[^)\n]*\))?#"
             if re.search(r"(?:^|\n)" + pattern + r"[ \t]*$", output):
                 return output
@@ -258,14 +265,15 @@ class SerialTransport:
             output = self._read_prompt()
         lines = output.splitlines()
         if lines and lines[0].strip() == command: lines.pop(0)
-        if lines and lines[-1].strip().endswith(("#", ">")): lines.pop()
+        if lines and lines[-1].strip().endswith(("#", ">", "]")): lines.pop()
         # Junos emits edit context immediately before the configuration prompt.
         if self.prompt_style == "junos":
             lines = [line for line in lines if not re.fullmatch(r"\[edit[^\]]*\]|\{(?:master|backup)(?::\d+)?\}", line.strip())]
         return "\n".join(lines).strip()
 
     def probe(self, command):
-        if command not in ("show version", "show system-info"): raise ValueError("Unsupported identity probe.")
+        from .vendors import probes
+        if command not in probes(self.prompt_style): raise ValueError("Unsupported identity probe.")
         self.allow_paging = True
         try: return self.command(command)
         finally: self.allow_paging = False

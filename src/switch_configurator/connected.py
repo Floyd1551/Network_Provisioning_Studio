@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 from .model import Neighbor, Address
 
-MAC = re.compile(r"(?<![\w.:-])(?:[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}|[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})(?![\w.:-])")
+MAC = re.compile(r"(?<![\w.:-])(?:[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}|[0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{4}){2}|[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})(?![\w.:-])")
 ERROR = re.compile(r"(?im)^\s*(?:%(?![A-Z0-9_]+-\d-)|error\b|invalid|unknown command|syntax error|unrecognized|.*\b(?:cdp|lldp) is (?:not enabled|disabled))")
 FIELDS = {"device id": "name", "system name": "name", "chassis id": "chassis", "port id": "port", "platform": "platform",
           "system description": "platform", "ip address": "address", "ip": "address", "ipv4 address": "address",
@@ -20,7 +20,7 @@ class Links:
 class Lookup:
     """Match the many spellings of a port name (Gi1/0/1, Eth1/1, ge-0/0/0.0, Po1) to discovered ports."""
     def __init__(self, device):
-        self.index, self.channels = {}, {}
+        self.index, self.channels, self.aliases = {}, {}, device.aliases
         for name in device.ports:
             prefix, number = self.split(name)
             self.index.setdefault(number, []).append((prefix, name))
@@ -28,7 +28,7 @@ class Lookup:
         for line in device.running.splitlines():
             if line.startswith("interface "): current = self.port(line[10:])
             elif line and not line[0].isspace(): current = None
-            match = re.match(r"\s+(?:channel-group|lag) (\d+)\b", line)
+            match = re.match(r"\s+(?:channel-group|lag|port link-aggregation group) (\d+)\b", line)
             if current and match: self.channels.setdefault(match[1], []).append(current)
 
     @staticmethod
@@ -39,6 +39,7 @@ class Lookup:
     def port(self, value):
         for text in (value, re.sub(r"\.\d+$", "", value)):
             prefix, number = self.split(text)
+            prefix = self.aliases.get(prefix, prefix)
             for full, name in self.index.get(number, ()):
                 if prefix == full or (prefix and full.startswith(prefix)) or (prefix == "ten-" and full.startswith("ten")): return name
         return None
@@ -48,7 +49,7 @@ class Lookup:
         value = value.strip(",;")
         port = self.port(value)
         if port: return [port], ""
-        match = re.fullmatch(r"(?:po|port-channel|lag)(\d+)", value, re.I)
+        match = re.fullmatch(r"(?:po|port-channel|lag|bagg|bridge-aggregation)(\d+)", value, re.I)
         return (self.channels.get(match[1], []), value) if match else ([], "")
 
 
@@ -67,9 +68,9 @@ def detail_records(text, lookup):
     for raw in text.splitlines():
         line = re.sub(r"^\s*-\s+", "", raw).strip()
         if re.fullmatch(r"-{8,}", line): start(); pending = None; continue
-        heading = re.match(r"Interface (\S+) detected", line)
+        heading = re.match(r"Interface (\S+) detected|LLDP neighbor-information of port \d+\[([^\]]+)\]", line)
         if heading or (line.endswith(":") and lookup.port(line[:-1])):
-            local = lookup.port(heading[1] if heading else line[:-1]) or ""; start(local); continue
+            local = lookup.port((heading[1] or heading[2]) if heading else line[:-1]) or ""; start(local); continue
         if local and re.match(r"Neighbor (?:index )?\S+", line): start(local); continue
         match = re.match(r"Interface:\s*([^,]+),\s*Port ID \(outgoing port\):\s*(.*)", line)
         if match:

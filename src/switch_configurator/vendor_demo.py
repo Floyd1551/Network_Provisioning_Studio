@@ -12,6 +12,17 @@ from .vendors.base import blocks, compact
 from .model import vlan_set
 
 
+def demo_transport(driver_id):
+    """The simulator for any platform, whether a coded driver or a command library."""
+    from .library_demo import DEMOS
+    if driver_id in ("auto", "cisco_ios"):
+        from .transport import DemoTransport
+        return DemoTransport()
+    if driver_id in SAMPLES: return VendorDemoTransport(driver_id)
+    if driver_id in DEMOS: return DEMOS[driver_id]()
+    raise ValueError("There is no simulator for this library. Connect it to a real device.")
+
+
 class VendorDemoTransport:
     simulated = True
 

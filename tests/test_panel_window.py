@@ -13,7 +13,7 @@ from switch_configurator.connected import attach
 from switch_configurator.panel import JACK, NAME
 from switch_configurator.service import Service
 from switch_configurator.storage import Store
-from switch_configurator.vendor_demo import VendorDemoTransport
+from switch_configurator.vendor_demo import demo_transport
 from switch_configurator.vendors import DRIVERS
 from fake_stack import Stack
 
@@ -173,9 +173,9 @@ class PanelWindowTests(unittest.TestCase):
         for ident in DRIVERS:
             if ident == "cisco_ios": continue
             with self.subTest(ident):
-                service = Service(VendorDemoTransport(ident), Store(self.folder.name), driver_id=ident)
+                service = Service(demo_transport(ident), Store(self.folder.name), driver_id=ident)
                 device = service.connect(); attach(device, service.read_connected(device).links)
-                first, second = list(device.ports.values())
+                first, second = list(device.ports.values())[:2]
                 self.assertEqual((second.neighbor, first.neighbor), ("DIST-01", "None reported"))
                 self.assertEqual([a.vlan for a in first.addresses], ["10"])
 

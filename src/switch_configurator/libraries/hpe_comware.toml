@@ -1,0 +1,66 @@
+# HPE / H3C switches running Comware 5 or 7.
+id = "hpe_comware"
+label = "HPE / H3C Comware"
+kind = "switch"
+prompt = "angle"
+identify = "display version"
+fingerprint = '\bComware\b'
+model = '(?m)^\s*((?:HPE?|H3C)\s+\S.*?)\s+uptime is'
+version = 'Version\s+([^\s,]+)'
+setup = ["screen-length disable"]
+error = '(?m)^\s*(?:% ?(?:Unrecognized|Incomplete|Ambiguous|Wrong|Too many|Permission)|Permission denied)'
+ssh = "hp_comware"
+persistence = "Changes affect the running configuration only; use save on the device to keep them after a restart."
+
+[switch]
+running = "display current-configuration"
+status = "display interface brief"
+vlans = "display vlan brief"
+neighbors = ["display lldp neighbor-information verbose"]
+addresses = ["display mac-address"]
+hostname = '(?m)^\s*sysname\s+(\S+)'
+ports = '(?:GigabitEthernet|Ten-GigabitEthernet|Twenty-FiveGigE|FortyGigE|HundredGigE)\d+(?:/\d+){2,3}(?::\d+)?'
+status_row = '^\s*(?P<port>\S+)\s+(?P<status>UP|DOWN|ADM|Stby)\s+(?P<speed>\S+)\s+\S+\s+[ATH]\s+\d+(?:\s|$)'
+vlan_row = '^(?P<id>\d+)\s{2,}(?P<name>\S.*?)(?:\s{2,}.*)?$'
+default_allowed = "1"
+
+[switch.states]
+UP = "connected"
+DOWN = "notconnect"
+ADM = "disabled"
+Stby = "inactive"
+
+[switch.aliases]
+GE = "GigabitEthernet"
+XGE = "Ten-GigabitEthernet"
+WGE = "Twenty-FiveGigE"
+FGE = "FortyGigE"
+HGE = "HundredGigE"
+BAGG = "Bridge-Aggregation"
+
+[switch.read]
+description = 'description (.+)'
+disabled = 'shutdown'
+trunk = 'port link-type trunk'
+access_vlan = 'port access vlan (\d+)'
+native_vlan = 'port trunk pvid vlan (\d+)'
+allow = 'port trunk permit vlan (.+)'
+disallow = 'undo port trunk permit vlan (.+)'
+readonly = ['port link-mode route', 'port link-type hybrid', 'port hybrid .*', 'port link-aggregation group .*', 'ip address .*']
+
+[switch.write]
+begin = ["system-view"]
+end = ["return"]
+vlan = ["vlan {id}", "name {name}", "quit"]
+port = ["interface {port}"]
+leave_port = ["quit"]
+description = ["description {value}"]
+no_description = ["undo description"]
+enable = ["undo shutdown"]
+disable = ["shutdown"]
+access = ["port link-type access"]
+trunk = ["port link-type trunk"]
+access_vlan = ["port access vlan {value}"]
+native_vlan = ["port trunk pvid vlan {value}"]
+clear_allowed = ["undo port trunk permit vlan all"]
+allowed_vlans = ["port trunk permit vlan {value}"]

@@ -1,0 +1,79 @@
+# Cisco 2500/3500/5500/8500 wireless controllers (AireOS). Catalyst 9800 controllers run IOS-XE instead.
+id = "cisco_aireos"
+label = "Cisco wireless controller (AireOS)"
+kind = "wireless"
+prompt = "paren"
+identify = "show sysinfo"
+fingerprint = "(?s)Manufacturer's Name\\.+ Cisco.*Product Name\\.+ Cisco Controller"
+hostname = '(?m)^System Name\.+[ \t]*(\S+)'
+version = '(?m)^Product Version\.+[ \t]*(\S+)'
+setup = ["config paging disable"]
+error = '(?im)^\s*(?:Incorrect (?:usage|input)|Request failed|Invalid |Error\b)'
+persistence = "Changes take effect now but are not saved. Use save config on the controller to keep them after a restart."
+
+[model]
+command = "show inventory"
+pattern = 'PID:\s*([^\s,]+)'
+
+[[facts]]
+name = "Up time"
+command = "show sysinfo"
+pattern = '(?m)^System Up Time\.+[ \t]*(.+)$'
+
+[[facts]]
+name = "Management address"
+command = "show sysinfo"
+pattern = '(?m)^IP Address\.+[ \t]*(\S+)'
+
+[[tables]]
+title = "Access points"
+command = "show ap summary"
+row = '^(?P<name>\S+)\s+(?P<slots>\d+)\s+(?P<model>\S+)\s+(?P<mac>(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})\s+(?P<location>\S.*?)(?:\s{2,}(?P<rest>.*?))?\s*$'
+key = "name"
+detail = "model"
+state = ""
+
+[[tables]]
+title = "Wireless networks"
+command = "show wlan summary"
+row = '^(?P<id>\d+)\s+(?P<name>\S.*?)\s+(?P<status>Enabled|Disabled)\s+(?P<interface>\S+)'
+key = "id"
+detail = "name"
+state = "status"
+good = "Enabled"
+
+[[tables]]
+title = "Ports"
+command = "show port summary"
+row = '^(?P<port>\d+|RP|SP)\s+\S+\s+(?P<stp>Forw|Disa|\S+)\s+(?P<admin>Enable|Disable)\s+(?P<mode>\S+(?: (?:Full|Half))?)\s+(?P<speed>Auto|\d+ \w+)\s+(?P<link>Up|Down)\b'
+key = "port"
+detail = "speed"
+state = "link"
+good = "Up"
+
+[[actions]]
+id = "wlan_on"
+label = "Turn network on"
+table = "Wireless networks"
+commands = ["config wlan enable {id}"]
+prove = "status"
+becomes = "Enabled"
+
+[[actions]]
+id = "wlan_off"
+label = "Turn network off"
+table = "Wireless networks"
+commands = ["config wlan disable {id}"]
+prove = "status"
+becomes = "Disabled"
+warning = "Everyone using this wireless network is disconnected."
+
+[[actions]]
+id = "ap_rename"
+label = "Rename access point…"
+table = "Access points"
+commands = ["config ap name {value} {name}"]
+prompt = "New name (letters, numbers, dots, underscores and hyphens)"
+accept = '[A-Za-z0-9][\w.-]{0,31}'
+prove = "name"
+becomes = "{value}"

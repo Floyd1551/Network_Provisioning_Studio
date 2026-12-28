@@ -1,0 +1,72 @@
+# APC rack PDUs with second-generation firmware (AP8xxx). Older AP79xx units answer differently.
+id = "apc_rpdu"
+label = "APC rack power strip"
+kind = "power"
+prompt = "apc"
+identify = "prodInfo"
+fingerprint = '(?m)^\s*RPDU ID:'
+hostname = '(?m)^\s*Name:[ \t]*(\S.*?)\s*$'
+version = '(?m)^\s*AOS[ \t]+(\S+)'
+setup = []
+error = '(?m)^\s*E[12]\d\d\b'
+persistence = "Outlet changes take effect immediately."
+
+[model]
+command = "prodInfo"
+pattern = '(?m)^\s*Model:[ \t]*(\S+)'
+
+[[facts]]
+name = "Location"
+command = "prodInfo"
+pattern = '(?m)^\s*Location:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Serial number"
+command = "about"
+pattern = '(?m)^\s*Serial Number:[ \t]*(\S+)'
+
+[[facts]]
+name = "Total power"
+command = "devReading power"
+pattern = '(?m)^\s*([\d.]+ kW)\s*$'
+
+[[tables]]
+title = "Outlets"
+command = "olStatus all"
+row = '^\s*(?P<number>\d+):\s*(?P<name>.*?):\s*(?P<state>On|Off)\b(?P<note>.*)$'
+key = "number"
+detail = "name"
+state = "state"
+good = "On"
+
+[[tables]]
+title = "Load by phase"
+command = "phReading all current"
+row = '^\s*(?P<phase>\d+):\s*(?P<load>[\d.]+ A)\s*$'
+key = "phase"
+detail = "load"
+state = ""
+
+[[actions]]
+id = "outlet_on"
+label = "Turn outlet on"
+table = "Outlets"
+commands = ["olOn {number}"]
+prove = "state"
+becomes = "On"
+
+[[actions]]
+id = "outlet_off"
+label = "Turn outlet off"
+table = "Outlets"
+commands = ["olOff {number}"]
+prove = "state"
+becomes = "Off"
+warning = "Whatever is plugged into this outlet loses power immediately."
+
+[[actions]]
+id = "outlet_restart"
+label = "Restart outlet"
+table = "Outlets"
+commands = ["olReboot {number}"]
+warning = "Whatever is plugged into this outlet loses power, then starts again."
