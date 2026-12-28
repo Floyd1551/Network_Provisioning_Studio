@@ -11,11 +11,12 @@ from .panos import PANOS
 from .checkpoint import CheckPoint
 from .demo import SonicDemo, PANDemo, CheckPointDemo
 from .service import APIService
+from ..activity import Activity
 
 
 class APIPane(QWidget):
     history_changed = Signal()
-    def __init__(self, store, parent=None):
+    def __init__(self, store, parent=None, *, allow_simulation=False):
         super().__init__(parent)
         self.store, self.service, self.snapshot, self.job = store, None, None, None
         self.connection_key = None
@@ -27,7 +28,7 @@ class APIPane(QWidget):
         self.platform = QComboBox()
         for adapter in (SonicOS, PANOS, CheckPoint): self.platform.addItem(adapter.label, adapter.id)
         row.addWidget(self.platform)
-        self.mode = QComboBox(); self.mode.addItems(["Demo", "HTTPS API"]); row.addWidget(self.mode)
+        self.mode = QComboBox(); self.mode.addItems(["Demo", "HTTPS API"] if allow_simulation else ["HTTPS API"]); row.addWidget(self.mode)
         self.connect_button = QPushButton("Connect / discover"); self.connect_button.clicked.connect(self.connect_device); row.addWidget(self.connect_button)
         self.credentials = QWidget(); form = QFormLayout(self.credentials); self.credential_form = form; layout.addWidget(self.credentials)
         for key, title, default in (("host", "Host", ""), ("port", "HTTPS port", "443"), ("username", "API administrator", ""), ("password", "Password / PAN-OS API key", ""), ("ca", "Trusted CA PEM file (optional)", ""), ("vsys", "PAN-OS virtual system", "vsys1")):
@@ -38,6 +39,7 @@ class APIPane(QWidget):
         self.mode.currentIndexChanged.connect(self.update_controls)
         self.platform.currentIndexChanged.connect(self.update_controls)
         self.status = QLabel("Connect before staging access rules."); self.status.setWordWrap(True); layout.addWidget(self.status)
+        self.operation_activity = Activity(); layout.addWidget(self.operation_activity)
         self.draft = QPlainTextEdit(); self.draft.setReadOnly(True); layout.addWidget(self.draft, 1)
         row = QHBoxLayout(); layout.addLayout(row)
         self.add_button = QPushButton("Add access rule…"); self.add_button.clicked.connect(self.add_rule); row.addWidget(self.add_button)
@@ -74,15 +76,19 @@ class APIPane(QWidget):
 
     def run(self, operation, callback):
         if self.busy: return
+        self.operation_activity.begin("Communicating with firewall API…")
         self.job = Job(self.service, operation)
         self.job.output.connect(self.activity.appendPlainText)
+        self.job.output.connect(self.operation_activity.stage)
         self.job.done.connect(callback); self.job.failed.connect(self.failure); self.job.finished.connect(self.finished)
         self.update_controls(); self.job.start()
 
     def finished(self):
+        self.operation_activity.end()
         self.job.deleteLater(); self.job = None; self.update_controls(); self.history_changed.emit()
 
     def failure(self, message):
+        self.operation_activity.end("Failed: " + message + " Verify the endpoint, certificate trust and API permissions.")
         self.snapshot = None; self.status.setText("API operation failed. Inspect the device before retrying.")
         self.activity.appendPlainText(message); QMessageBox.critical(self, "API operation failed", message)
 
@@ -108,6 +114,7 @@ class APIPane(QWidget):
         except Exception as error: self.failure(str(error)); self.update_controls()
 
     def discovered(self, snapshot):
+        self.operation_activity.end("Ready — " + snapshot.hostname + ". Discovery completed.")
         self.snapshot = snapshot
         self.status.setText(("SIMULATED" if self.service.transport.simulated else "LIVE HTTPS") + " • " + snapshot.hostname + " • Native access-rule provisioning; hardware qualification pending")
 

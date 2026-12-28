@@ -9,6 +9,7 @@ from .model import Intent
 from .service import ProvisioningService
 from .demo import Demo
 from .transport import SSHTransport
+from ..activity import Activity
 
 
 class Job(QThread):
@@ -68,7 +69,7 @@ class EntryDialog(QDialog):
 
 class ProvisioningPane(QWidget):
     history_changed = Signal()
-    def __init__(self, store, parent=None):
+    def __init__(self, store, parent=None, *, allow_simulation=False):
         super().__init__(parent)
         self.store, self.service, self.snapshot, self.job = store, None, None, None
         self.intent = Intent()
@@ -76,7 +77,7 @@ class ProvisioningPane(QWidget):
         title = QLabel("Router & firewall provisioning"); title.setObjectName("brand"); layout.addWidget(title)
         self.platform = QComboBox()
         for ident, driver in DRIVERS.items(): self.platform.addItem(driver.label, ident)
-        self.mode = QComboBox(); self.mode.addItems(["Demo", "SSH"])
+        self.mode = QComboBox(); self.mode.addItems(["Demo", "SSH"] if allow_simulation else ["SSH"])
         row = QHBoxLayout(); row.addWidget(self.platform, 2); row.addWidget(self.mode)
         self.connect_button = QPushButton("Connect router / firewall")
         self.connect_button.clicked.connect(self.connect_device); row.addWidget(self.connect_button)
@@ -102,6 +103,7 @@ class ProvisioningPane(QWidget):
         self.platform.currentIndexChanged.connect(self.platform_changed)
         self.status = QLabel("Choose a platform and connect. All new drivers are experimental and hardware-untested.")
         self.status.setWordWrap(True); layout.addWidget(self.status)
+        self.operation_activity = Activity(); layout.addWidget(self.operation_activity)
         tabs = QTabWidget(); layout.addWidget(tabs, 1)
         editor = QWidget(); work = QVBoxLayout(editor)
         self.capability_label = QLabel(); self.capability_label.setWordWrap(True); work.addWidget(self.capability_label)
@@ -173,16 +175,20 @@ class ProvisioningPane(QWidget):
 
     def run(self, operation, callback):
         if self.busy: return
+        self.operation_activity.begin("Communicating with device…")
         self.job = Job(self.service, operation)
         self.job.output.connect(self.activity.appendPlainText)
+        self.job.output.connect(self.operation_activity.stage)
         self.job.done.connect(callback); self.job.failed.connect(self.failure)
         self.job.finished.connect(self.finished)
         self.update_controls(); self.job.start()
 
     def finished(self):
+        self.operation_activity.end()
         self.job.deleteLater(); self.job = None; self.update_controls(); self.history_changed.emit()
 
     def failure(self, message):
+        self.operation_activity.end("Failed: " + message + " Check the target, credentials and trusted host keys before reconnecting.")
         self.snapshot = None
         self.status.setText("Operation failed. Reconnect or refresh before provisioning.")
         self.activity.appendPlainText("ERROR: " + message)
@@ -201,6 +207,7 @@ class ProvisioningPane(QWidget):
         except Exception as e: self.failure(str(e))
 
     def discovered(self, snapshot):
+        self.operation_activity.end("Ready — " + snapshot.hostname + ". Discovery completed.")
         self.snapshot = snapshot
         self.discovery.setPlainText(json.dumps(snapshot.interfaces, indent=2) + "\n\n" + snapshot.running)
         self.status.setText(("DEMO" if self.service.transport.simulated else "LIVE SSH") + " • " + snapshot.hostname + " • " + str(len(snapshot.interfaces)) + " interfaces • Experimental driver")

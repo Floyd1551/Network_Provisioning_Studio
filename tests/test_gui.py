@@ -28,7 +28,7 @@ class GuiTests(unittest.TestCase):
         from switch_configurator.inventory import DeviceProfile
         from switch_configurator.inventory_ui import ProfileEditor
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory)); window.show(); pane = window.firewall_api
+            window = Window(Store(directory), allow_simulation=True); window.show(); pane = window.firewall_api
             window.tabs.setCurrentWidget(pane)
             for ident in ("panos_api", "checkpoint_api"):
                 pane.platform.setCurrentIndex(pane.platform.findData(ident)); pane.connect_button.click()
@@ -56,7 +56,7 @@ class GuiTests(unittest.TestCase):
     def test_firewall_api_demo_form_review_commit_and_readback(self):
         from PySide6.QtWidgets import QComboBox, QLineEdit
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory)); window.show(); pane = window.firewall_api
+            window = Window(Store(directory), allow_simulation=True); window.show(); pane = window.firewall_api
             window.tabs.setCurrentWidget(pane); pane.connect_button.click()
             deadline = time.monotonic() + 5
             while pane.busy and time.monotonic() < deadline: self.app.processEvents(); QTest.qWait(10)
@@ -91,7 +91,7 @@ class GuiTests(unittest.TestCase):
     def test_network_service_form_stages_then_review_plan_applies(self):
         from switch_configurator.provisioning.services_ui import ServiceDialog
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory)); window.show(); pane = window.provisioning
+            window = Window(Store(directory), allow_simulation=True); window.show(); pane = window.provisioning
             window.tabs.setCurrentWidget(pane)
             pane.platform.setCurrentIndex(pane.platform.findData("ios_router"))
             pane.connect_button.click()
@@ -122,7 +122,7 @@ class GuiTests(unittest.TestCase):
         from switch_configurator.inventory import DeviceProfile
         from switch_configurator.inventory_ui import ProfileEditor
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory)); window.show()
+            window = Window(Store(directory), allow_simulation=True); window.show()
             profile = DeviceProfile("Home switch", "cisco_ios", "192.0.2.10", username="operator", model="3750X-48", site="Home")
             window.saved_devices.inventory.save(profile)
             window.saved_devices.refresh()
@@ -163,7 +163,7 @@ class GuiTests(unittest.TestCase):
             while pane.busy and time.monotonic() < deadline: app.processEvents(); QTest.qWait(10)
             self.assertFalse(pane.busy)
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory)); window.show(); pane = window.provisioning
+            window = Window(Store(directory), allow_simulation=True); window.show(); pane = window.provisioning
             window.tabs.setCurrentWidget(pane)
             pane.platform.setCurrentIndex(pane.platform.findData("fortios")); pane.connect_button.click(); wait_idle(pane)
             sent = list(pane.service.transport.sent)
@@ -230,7 +230,7 @@ class GuiTests(unittest.TestCase):
         from switch_configurator.provisioning.wizard import ProvisioningWizard
         app = self.app
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory)); window.show(); window.connect_button.click()
+            window = Window(Store(directory), allow_simulation=True); window.show(); window.connect_button.click()
             deadline = time.monotonic() + 5
             while window.busy and time.monotonic() < deadline: app.processEvents(); QTest.qWait(10)
             self.assertFalse(window.busy)
@@ -274,7 +274,7 @@ class GuiTests(unittest.TestCase):
             while pane.busy and time.monotonic() < deadline: app.processEvents(); QTest.qWait(10)
             self.assertFalse(pane.busy)
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory)); window.show()
+            window = Window(Store(directory), allow_simulation=True); window.show()
             pane = window.provisioning
             window.tabs.setCurrentWidget(pane); app.processEvents()
             self.assertFalse(window.switch_header.isVisible())
@@ -350,7 +350,7 @@ class GuiTests(unittest.TestCase):
         watchdog.timeout.connect(dismiss_errors)
         watchdog.start(100)
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory))
+            window = Window(Store(directory), allow_simulation=True)
             window.show()
             app.processEvents()
             QTest.mouseClick(window.connect_button, Qt.MouseButton.LeftButton)
@@ -453,7 +453,7 @@ class GuiTests(unittest.TestCase):
         timer.timeout.connect(dismiss_errors)
         timer.start(50)
         with tempfile.TemporaryDirectory() as directory:
-            window = Window(Store(directory))
+            window = Window(Store(directory), allow_simulation=True)
             window.show()
             for ident in SAMPLES:
                 with self.subTest(platform=ident):

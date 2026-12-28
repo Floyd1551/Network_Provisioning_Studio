@@ -14,6 +14,7 @@ from .service import Service
 from .storage import Store
 from .vendors import DRIVERS, get_driver
 from . import __version__
+from .activity import Activity, PortScan
 
 STYLE = """
 QWidget { background:#101722; color:#dde6ef; font-family:'Segoe UI'; font-size:13px; }
@@ -25,9 +26,9 @@ QLabel#metric { font-size:19px; font-weight:600; color:#e9f3ff; padding:12px; ba
 QPushButton { background:#26354a; border:1px solid #37485e; padding:9px 14px; border-radius:5px; }
 QPushButton:hover { background:#344961; border-color:#54d6ba; }
 QPushButton:focus { border:1px solid #78e8d0; }
-QPushButton#primary:hover { background:#7ee9d1; }
+QPushButton#primary:enabled:hover { background:#7ee9d1; }
 QPushButton#primary { background:#54d6ba; color:#09241f; border:none; font-weight:700; }
-QPushButton:disabled { color:#627084; background:#192330; border-color:#283344; }
+QPushButton:disabled, QPushButton#primary:disabled { color:#627084; background:#192330; border:1px solid #283344; }
 QLineEdit, QComboBox, QPlainTextEdit { background:#0c121c; border:1px solid #314155; border-radius:4px; padding:7px; selection-background-color:#246e63; }
 QPlainTextEdit { font-family:'Consolas'; font-size:12px; }
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border:1px solid #54d6ba; }
@@ -228,9 +229,10 @@ def button(text, action, primary=False):
 
 
 class Window(QMainWindow):
-    def __init__(self, store):
+    def __init__(self, store, *, allow_simulation=False):
         super().__init__()
         self.store = store
+        self.allow_simulation = allow_simulation
         self.service = None
         self.device = None
         self.changes = ChangeSet()
@@ -247,19 +249,22 @@ class Window(QMainWindow):
         heading = QHBoxLayout()
         heading.addWidget(label("Network Provisioning Studio", "brand"))
         heading.addStretch()
-        heading.addWidget(label("v1.0  /  RELEASE CANDIDATE", "eyebrow"))
+        heading.addWidget(label(f"v{__version__}  /  RELEASE CANDIDATE", "eyebrow"))
         layout.addLayout(heading)
         layout.addWidget(label("01  Connect & discover     /     02  Stage configuration     /     03  Review & apply     /     04  Verify", "muted"))
         connection = QHBoxLayout()
         self.source = QComboBox()
-        self.scan_ports()
+        self.source.setMinimumContentsLength(24)
+        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        if allow_simulation: self.source.addItem("Simulated switch • test fixture", None)
+        else: self.source.addItem("Select a COM port", None)
         self.baud = QComboBox()
         self.baud.addItems(["9600", "19200", "38400", "57600", "115200"])
         self.scan_button = button("Rescan", self.scan_ports)
         self.connect_button = button("Connect", self.connect_device, True)
         self.terminal_button = button("Raw console…", self.open_terminal)
         self.refresh_button = button("Refresh state", self.refresh)
-        for widget in (self.source, self.baud, self.scan_button, self.connect_button, self.terminal_button, self.refresh_button): connection.addWidget(widget)
+        for widget in (QLabel("COM port"), self.source, QLabel("Baud rate"), self.baud, self.scan_button, self.connect_button, self.terminal_button, self.refresh_button): connection.addWidget(widget)
         connection.addStretch()
         self.session = label("OFFLINE", "eyebrow")
         connection.addWidget(self.session)
@@ -267,16 +272,18 @@ class Window(QMainWindow):
         switch_layout = QVBoxLayout(self.switch_header)
         switch_layout.setContentsMargins(0, 0, 0, 0)
         switch_layout.addLayout(connection)
+        self.connection_activity = Activity()
+        switch_layout.addWidget(self.connection_activity)
         layout.addWidget(self.switch_header)
         platform_row = QHBoxLayout()
         platform_row.addWidget(QLabel("Platform"))
         self.platform = QComboBox()
-        self.platform.addItem("Auto-detect (Cisco IOS demo by default)", "auto")
+        self.platform.addItem("Auto-detect device OS", "auto")
         for ident, cls in DRIVERS.items(): self.platform.addItem(cls.label, ident)
         platform_row.addWidget(self.platform)
         platform_row.addWidget(label("New drivers are experimental. The device OS must match the selected platform.", "muted"), 1)
         switch_layout.addLayout(platform_row)
-        self.metrics = label("Connect a console or explore the simulated switch", "metric")
+        self.metrics = label("Select a COM port and baud rate, then connect", "metric")
         switch_layout.addWidget(self.metrics)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
@@ -358,10 +365,10 @@ class Window(QMainWindow):
         self.history.setReadOnly(True)
         self.tabs.addTab(self.history, "Backups / history")
         from .provisioning.ui import ProvisioningPane
-        self.provisioning = ProvisioningPane(store, self)
+        self.provisioning = ProvisioningPane(store, self, allow_simulation=allow_simulation)
         self.tabs.addTab(self.provisioning, "Routers / firewalls")
         from .firewall_api.ui import APIPane
-        self.firewall_api = APIPane(store, self)
+        self.firewall_api = APIPane(store, self, allow_simulation=allow_simulation)
         self.tabs.addTab(self.firewall_api, "Firewall APIs")
         self.firewall_api.history_changed.connect(self.update_history)
         from .inventory_ui import InventoryPane
@@ -371,27 +378,51 @@ class Window(QMainWindow):
         self.tabs.addTab(self.saved_devices, "Saved devices")
         self.tabs.currentChanged.connect(lambda _: (self.switch_header.setVisible(self.tabs.currentWidget() not in (self.provisioning, self.firewall_api, self.saved_devices)), self.status.setVisible(self.tabs.currentWidget() not in (self.provisioning, self.firewall_api, self.saved_devices))))
         self.provisioning.history_changed.connect(self.update_history)
-        self.status = label("Ready. Demo mode never connects to hardware.", "muted")
+        self.status = label("Ready. Select the connection settings for your device.", "muted")
         layout.addWidget(self.status)
         self.update_history()
         self.update_controls()
+        self.source.currentIndexChanged.connect(self.update_controls)
+        if not allow_simulation: self.scan_ports()
 
     def scan_ports(self):
-        self.source.clear()
-        self.source.addItem("Simulated switch • demo", None)
-        try:
-            from serial.tools.list_ports import comports
-            for port in comports(): self.source.addItem(f"{port.device} — {port.description}", port.device)
-        except ImportError: pass
+        if self.busy: return
+        self.busy = True
+        selected = self.source.currentData()
+        from .inventory import DeviceProfile
+        profiles = [(self.source.itemText(i), self.source.itemData(i)) for i in range(self.source.count()) if isinstance(self.source.itemData(i), DeviceProfile)]
+        self.connection_activity.begin("Scanning for serial ports…")
+        self.scan_button.setText("Scanning…")
+        self.update_controls()
+        scan = PortScan(); self.workers.append(scan)
+        def found(ports):
+            self.source.clear()
+            self.source.addItem("Select a COM port" if ports else "No COM ports detected", None)
+            for device, description in ports: self.source.addItem(f"{device} — {description}", device)
+            for title, profile in profiles: self.source.addItem(title, profile)
+            index = self.source.findData(selected) if selected is not None else -1
+            self.source.setCurrentIndex(index if index >= 0 else 0)
+            message = (f"Found {len(ports)} COM port(s). Select a port and baud rate, then connect." if ports else "No COM ports detected. Check the console cable and USB serial driver in Windows Device Manager, then Rescan.")
+            self.connection_activity.end(message)
+        def failed(message):
+            self.source.clear(); self.source.addItem("Port scan failed", None)
+            for title, profile in profiles: self.source.addItem(title, profile)
+            self.connection_activity.end("Port scan failed: " + message + ". Check Windows Device Manager and retry Rescan.")
+        scan.found.connect(found); scan.failed.connect(failed)
+        scan.finished.connect(lambda: self.scan_button.setText("Rescan"))
+        scan.finished.connect(lambda: self.worker_finished(scan))
+        scan.start()
 
     def run(self, text, operation, callback):
         if self.busy: return
         self.busy = True
         self.status.setText(text)
+        self.connection_activity.begin(text)
         self.update_controls()
         worker = Worker(operation, self.service)
         self.workers.append(worker)
         worker.log.connect(self.transcript.appendPlainText)
+        worker.log.connect(self.connection_activity.stage)
         worker.success.connect(callback)
         worker.failure.connect(self.failure)
         worker.finished.connect(lambda: self.worker_finished(worker))
@@ -401,9 +432,11 @@ class Window(QMainWindow):
         self.workers.remove(worker)
         worker.deleteLater()
         self.busy = False
+        self.connection_activity.end()
         self.update_controls()
 
     def failure(self, message):
+        self.connection_activity.end("Failed: " + message + " Check the port, baud rate and console login in Raw console, then reconnect.")
         self.status.setText("Operation failed — inspect console and refresh before editing.")
         self.transcript.appendPlainText("ERROR: " + message)
         self.device = None
@@ -415,6 +448,9 @@ class Window(QMainWindow):
     def update_controls(self):
         available = self.device is not None and not self.busy
         for widget in (self.source, self.baud, self.platform, self.scan_button, self.connect_button, self.terminal_button): widget.setEnabled(not self.busy)
+        valid_source = self.source.currentData() is not None or self.allow_simulation
+        self.connect_button.setEnabled(not self.busy and valid_source)
+        self.terminal_button.setEnabled(not self.busy and self.source.currentData() is not None)
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
         for widget in (self.ports, self.view, self.search, self.vlan_button, self.wizard_button): widget.setEnabled(available)
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
@@ -424,6 +460,10 @@ class Window(QMainWindow):
         self.raw.setEnabled(self.service is not None and not self.busy)
 
     def connect_device(self):
+        if self.busy: return
+        if self.source.currentData() is None and not self.allow_simulation:
+            self.connection_activity.text.setText("Select a detected COM port first. If none are listed, check the cable and driver, then Rescan.")
+            return
         if self.changes.ports or self.changes.vlans:
             if QMessageBox.question(self, "Change session", "Discard staged changes and connect?") != QMessageBox.StandardButton.Yes: return
         port = self.source.currentData()
@@ -465,7 +505,7 @@ class Window(QMainWindow):
             QMessageBox.information(self, "Raw console", "Raw console uses a physical COM port. Select a serial port to open it.")
             return
         if not port:
-            QMessageBox.information(self, "Raw console", "Select a physical COM port first. The demo supports show commands in Console / activity.")
+            QMessageBox.information(self, "Raw console", "Select a physical COM port first. Check the cable and driver, then Rescan if none are listed.")
             return
         if QMessageBox.question(self, "Open manual console", "Open an unrestricted console on " + port + "?\nThis ends the managed session and discards staged changes. Manual edits bypass deployment review and verification.") != QMessageBox.StandardButton.Yes: return
         if self.service: self.service.transport.close()
@@ -483,6 +523,7 @@ class Window(QMainWindow):
         self.details.clear()
 
     def discovered(self, device):
+        self.connection_activity.end("Ready — " + device.hostname + ". Discovery completed; select ports to configure.")
         self.device = device
         self.session.setText("SIMULATED SESSION" if self.service.transport.simulated else "LIVE SESSION")
         up = sum(port.status == "connected" for port in device.ports.values())

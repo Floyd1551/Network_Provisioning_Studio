@@ -1,18 +1,18 @@
-# Windows deployment — v1.0 release candidate 1
+# Windows deployment — v1.0 release candidate 2
 
 ## Install and launch
 
-For a normal installation, download `NetworkProvisioningStudio-1.0.0rc1-Setup-x64.exe` and run it. Setup installs for the current Windows account, adds a Start menu entry and offers an optional desktop shortcut. Launch from Start. Remove the app using Windows Settings > Apps > Installed apps; saved data and credentials are preserved. The installer and application are unsigned.
+For a normal installation, download `NetworkProvisioningStudio-1.0.0rc2-Setup-x64.exe` and run it. Setup installs for the current Windows account, adds a Start menu entry and offers an optional desktop shortcut. Launch from Start. Remove the app using Windows Settings > Apps > Installed apps; saved data and credentials are preserved. The installer and application are unsigned.
 
 The portable ZIP remains available as an alternative:
 
-1. Extract the entire `NetworkProvisioningStudio-1.0.0rc1-windows-x64.zip` archive into a writable folder.
+1. Extract the entire `NetworkProvisioningStudio-1.0.0rc2-windows-x64.zip` archive into a writable folder.
 2. Open the extracted `NetworkProvisioningStudio` folder.
 3. Run `NetworkProvisioningStudio.exe`. Keep `_internal` alongside the executable.
 
 Python, a web server and administrator rights are not required. This is a portable x64 Windows build, not an installer. The executable is unsigned; organizational application controls may require approval. USB serial adapters still require their manufacturer's driver.
 
-Start in Demo mode. The three configuration workspaces are **Switch workspace**, **Routers / firewalls** and **Firewall APIs**. Use a provisioning wizard or a settings form to stage changes, review the native commands/payloads, then approve application. Demo sessions never connect to hardware.
+RC2 removes Demo from all normal connection choices. Select your real connection settings. The three configuration workspaces are **Switch workspace**, **Routers / firewalls** and **Firewall APIs**. Use a provisioning wizard or a settings form to stage changes, review the native commands/payloads, then approve application. Simulations are retained only for automated verification.
 
 ## Data and upgrades
 
@@ -44,3 +44,7 @@ This invocation changes execution policy only for that process. `requirements-bu
 To build the installer, install Inno Setup 6 and run `powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1`. This runs the release build and tests before compiling Setup. `-SkipBuild` reuses an already verified portable build; `-Compiler` accepts an explicit `ISCC.exe` path. The source icon is `src/switch_configurator/assets/app.svg`; regenerate its seven-size ICO with `.venv\Scripts\python.exe tools/make_icon.py` after editing the SVG. Setup uses a stable application ID so subsequent installations update the same app. It never deletes the separate user data folder or Windows Credential Manager entries.
 
 The package has been checked on the build machine. A clean Windows machine check, signing/installer decisions and exact-device qualification remain release acceptance work.
+
+## RC2 connection feedback
+
+Serial scans now run in the background with an activity bar, explicit results and actionable errors. COM port and baud rate are labeled. Rescan retains a still-present selected endpoint and baud rate. Connect is disabled until an endpoint is selected. Live connection stages and final results remain visible; SSH and HTTPS workspaces also display activity feedback. This addresses the previously silent scan workflow, not hardware qualification.

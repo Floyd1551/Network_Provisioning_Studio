@@ -27,6 +27,7 @@ class SerialTransport:
         import serial
         self.serial = serial.Serial(self.port, self.baud, timeout=0.1, write_timeout=3,
                                     bytesize=8, parity="N", stopbits=1, xonxoff=False, rtscts=False)
+        getattr(self, "progress", lambda text: None)("[stage] Waiting for console prompt… Use Raw console to log in or enter enable mode if this times out.")
         try:
             self.serial.write(b"\r")
             output = self._read_prompt(initial=True)

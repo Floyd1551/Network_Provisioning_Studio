@@ -53,6 +53,12 @@ def run(report: Path):
                 service.apply(service.preview([item])); service.close()
                 results["checks"].append("API deploy and readback: " + adapter.id)
             window = Window(store); window.show(); app.processEvents()
+            import time
+            from PySide6.QtTest import QTest
+            deadline = time.monotonic() + 15
+            while window.busy and time.monotonic() < deadline:
+                app.processEvents(); QTest.qWait(10)
+            assert not window.busy, "Serial port scan did not finish"
             assert not window.windowIcon().isNull(), "Application icon is missing"
             assert not window.windowIcon().pixmap(32, 32).isNull(), "Application icon cannot render"
             results["checks"].append("Application icon loads and renders")

@@ -19,7 +19,9 @@ class ProvisioningService:
 
     def connect(self):
         try:
+            self.log("[stage] Opening SSH connection and authenticating…")
             self.transport.connect()
+            self.log("[stage] Identifying device OS…")
             identity = self.execute(self.driver.identity_command)
             if not self.driver.matches(identity): raise ValueError("The device OS does not match the selected platform.")
             for command in self.driver.setup: self.execute(command)
@@ -29,6 +31,7 @@ class ProvisioningService:
             raise
 
     def discover(self):
+        self.log("[stage] Reading device configuration…")
         identity = self.execute(self.driver.identity_command)
         running = self.execute(self.driver.running_command)
         extra = self.execute("/interface print detail without-paging") if self.driver.id == "routeros" else ""

@@ -1,6 +1,6 @@
-# Network Provisioning Studio 1.0 RC1
+# Network Provisioning Studio 1.0 RC2
 
-**Windows installer:** run `NetworkProvisioningStudio-1.0.0rc1-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
+**Windows installer:** run `NetworkProvisioningStudio-1.0.0rc2-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
 
 **Portable Windows release:** extract the release ZIP and run `NetworkProvisioningStudio.exe`. No Python installation is needed for the packaged app. See [installation, upgrades and release limitations](docs/RELEASE.md). This release candidate is ready for local review and lab qualification; physical-device validation remains pending and automatic recovery is deferred.
 
@@ -33,17 +33,15 @@ For the existing installation, close and reopen the app to load these source upd
 & 'C:\Users\floyd\Development Projects\visual-switch-configurator\.venv\Scripts\switch-configurator.exe'
 ```
 
-## Try the demo
+## Connect and configure
 
-For routing/firewall provisioning, open **Routers / firewalls**, choose a platform, leave **Demo** selected and click **Connect router / firewall**. Use the forms to stage changes, then **Review provisioning**. You can save a draft for reuse on the same platform; each new target is rediscovered and validated before application.
+RC2 removes Demo from the connection choices. Simulated adapters remain available only to automated tests and the offline release smoke check.
 
-For a guided example, click **Provisioning wizard**, choose **Branch routing foundation**, enter a LAN address and WAN next hop, and select any supported traffic/NAT options. For switches, select ports and click **Provisioning wizard** to create an access VLAN, trunk or disabled-port draft.
+In **Switch workspace**, wait for the serial scan, select a COM port and baud rate, then connect. Rescan runs in the background and preserves a still-available selected port. If no ports are detected, the app explains how to check the cable and Windows serial driver. No connection is attempted without a selected endpoint.
 
-1. Select **Simulated switch · demo**, choose a **Platform**, then **Connect**. Auto uses the Cisco demo; each other platform has its own two-port demonstration.
-2. Click, Ctrl-click, Shift-click or drag over ports. Right-click or choose **Configure selection**.
-3. Check only the fields you want to change, or load a profile. VLAN IDs remain an explicit per-network choice. Create a VLAN before referencing a new ID.
-4. Stage edits, then **Review and apply**. Inspect the native commands, modeled diff and full current configuration.
-5. Approve the displayed commands. The app captures a backup, deploys, reads state back and compares each requested field. See **Console / activity** and **Backups / history** for evidence.
+A visible activity bar and persistent stage messages report scanning, opening the connection, waiting for a console prompt, identifying the OS and reading configuration. Completed scans, successful discovery and errors remain visible. Routers/firewalls use SSH and Firewall APIs use HTTPS; both display operation feedback.
+
+After discovery, select ports or use a provisioning wizard to stage changes, inspect the native commands and approve deployment. Physical-device qualification remains pending.
 
 ## Connect a real switch
 

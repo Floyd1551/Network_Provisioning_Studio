@@ -12,8 +12,12 @@ class APIService:
         self.log = lambda text: None
         adapter.log = lambda text: self.log(text)
 
-    def connect(self): return self.adapter.connect()
-    def discover(self): return self.adapter.discover()
+    def connect(self):
+        self.log("[stage] Authenticating with firewall API and discovering policy scope…")
+        return self.adapter.connect()
+    def discover(self):
+        self.log("[stage] Reading firewall configuration…")
+        return self.adapter.discover()
     def close(self): self.adapter.close()
     def preview(self, rules): return self.adapter.plan(rules, self.adapter.fresh_discover() if hasattr(self.adapter, "fresh_discover") else self.discover())
 

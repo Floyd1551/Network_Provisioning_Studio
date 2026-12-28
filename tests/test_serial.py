@@ -17,6 +17,49 @@ class FakeSerial:
 
 
 class SerialTests(unittest.TestCase):
+    def test_cisco_startup_gate_gets_one_additional_enter(self):
+        class StartupSerial(FakeSerial):
+            def write(self, value):
+                super().write(value)
+                self.chunks.append(b'Press RETURN to get started!\r\n' if len(self.written) == 1 else b'\r\nSW-01#')
+        fake = StartupSerial([])
+        with patch('serial.Serial', return_value=fake):
+            transport = SerialTransport('COM3', timeout=0.01)
+            transport.connect()
+            self.assertEqual(transport.hostname, 'SW-01')
+            self.assertEqual(fake.written, [b'\r', b'\r'])
+            transport.close()
+
+    def test_startup_retry_is_bounded_and_setup_question_is_not_answered(self):
+        for data, expected in ((b'Press RETURN to get started!\n', 2),
+                               (b'Would you like to enter the initial configuration dialog? [yes/no]:', 1)):
+            class RepeatingSerial(FakeSerial):
+                def write(self, value):
+                    super().write(value); self.chunks.append(data)
+            fake = RepeatingSerial([])
+            with self.subTest(data=data), patch('serial.Serial', return_value=fake):
+                with self.assertRaises((RuntimeError, TimeoutError)):
+                    SerialTransport('COM3', timeout=0.01).connect()
+                self.assertEqual(len(fake.written), expected)
+                self.assertFalse(fake.is_open)
+
+    def test_login_states_provide_specific_console_instructions(self):
+        for data, expected in ((b'Username:', 'username'), (b'PASSWORD:', 'password'),
+                               (b'Switch>', 'enable'), (b'Switch(config)#', 'Ctrl+Z')):
+            fake = FakeSerial([data])
+            with self.subTest(data=data), patch('serial.Serial', return_value=fake):
+                transport = SerialTransport('COM3', timeout=0.01)
+                with self.assertRaisesRegex(RuntimeError, expected): transport.connect()
+                self.assertTrue(transport.console_required)
+                self.assertFalse(fake.is_open)
+
+    def test_silent_timeout_identifies_port_and_baud_without_console_content(self):
+        fake = FakeSerial([])
+        with patch('serial.Serial', return_value=fake):
+            with self.assertRaisesRegex(TimeoutError, 'COM3.*9600.*No console data'):
+                SerialTransport('COM3', timeout=0.01).connect()
+            self.assertFalse(fake.is_open)
+
     def transport(self, chunks):
         transport = SerialTransport("FAKE", timeout=0.01)
         transport.hostname = "SW-01"

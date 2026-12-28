@@ -1,6 +1,6 @@
 Network Provisioning Studio - v1.0 release candidate
 
-Setup installs the application for your Windows account. Python and administrator rights are not required. Start with Demo mode to explore the application without connecting network equipment.
+Setup installs the application for your Windows account. Python and administrator rights are not required. Select the COM port and baud rate for a switch console, or enter SSH/HTTPS connection settings for the relevant workspace. Scan and connection progress are shown on screen.
 
 Device support is feature-specific. Physical-device qualification is pending and automatic recovery/rollback is not included in this release candidate. Review the documentation before using real equipment.
 

@@ -24,8 +24,11 @@ class Service:
         return output
 
     def connect(self):
-        self.transport.connect()
         try:
+            self.log("[stage] Opening " + str(getattr(self.transport, "port", "device connection")) + (f" at {self.transport.baud} baud…" if hasattr(self.transport, "baud") else "…"))
+            self.transport.progress = self.log
+            self.transport.connect()
+            self.log("[stage] Identifying device OS…")
             # Only read-only identity probes precede platform-specific session setup.
             probes = (self.driver.version_command,) if self.driver else ("show version", "show system-info")
             for command in probes:
@@ -51,6 +54,7 @@ class Service:
 
     def discover(self):
         if self.driver is None: raise RuntimeError("Connect and identify a platform first.")
+        self.log("[stage] Reading device configuration and interface status…")
         outputs = {cmd: self.execute(cmd) for cmd in self.driver.required}
         for cmd in self.driver.optional: outputs[cmd] = self.execute(cmd, required=False)
         return self.driver.parse(outputs)
