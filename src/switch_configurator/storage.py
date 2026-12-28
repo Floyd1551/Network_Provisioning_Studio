@@ -13,6 +13,7 @@ class Store:
         with self.db() as db:
             db.execute("CREATE TABLE IF NOT EXISTS profiles (name TEXT PRIMARY KEY, patch TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, date TEXT, device TEXT, status TEXT, path TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
     @contextmanager
     def db(self):
@@ -27,6 +28,13 @@ class Store:
 
     def save_profile(self, name, patch):
         with self.db() as db: db.execute("INSERT OR REPLACE INTO profiles VALUES (?,?)", (name, json.dumps(patch)))
+
+    def setting(self, key, default=None):
+        with self.db() as db: row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set_setting(self, key, value):
+        with self.db() as db: db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
 
     def begin(self, device, changes, commands):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
