@@ -32,7 +32,7 @@ SonicOS must allow the selected API authentication method. The adapter does not 
 - API work creates access rules only. Address/service object creation, NAT, interface provisioning and VPN through these APIs are not implemented. Other workspaces retain their own capabilities.
 - No 2FA login flow is implemented. Configure an appropriately restricted API account according to the platform's administration requirements.
 - API backups contain the discovered scopes. PAN-OS includes its configuration XML; SonicOS and Check Point store selected policy/object scopes. These are not full appliance/server recovery images and may contain sensitive configuration.
-- Failure or timeout can leave candidates, published policy or partial installation. The app reports failure and preserves evidence; it does not automatically retry writes or roll back. Phase 5 remains deferred.
+- Failure or timeout can leave candidates, published policy or partial installation. The app reports failure and preserves evidence; it does not automatically retry writes or roll back. Undo is not available here.
 - Check Point uses fresh sessions for preview/apply to see newly published changes. Publishing is scoped to the app's session. Installation uses the current published package; simultaneous administrative work still requires operational coordination.
 - API requests run in background workers. Commit/install polling is bounded and requires the returned job/task identity and a successful terminal result.
 

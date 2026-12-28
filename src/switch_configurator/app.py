@@ -20,12 +20,18 @@ from .storage import Store
 from .vendors.library import Equipment, read_only
 from .vendors import DRIVERS, EQUIPMENT, get_driver, load_libraries
 from . import __version__
+from .report import LOG, compose
 from .activity import Activity, PortScan, Task
 from .autoconnect import AutoConnect
 from .connected import attach
 from .login_ui import LoginBroker
 from .logins import LoginBook
 from .chrome import HistoryPage, Rail, StartPage, STATES, port_html, rows_html
+from .cycle import ChangeStrip
+from .dialogs import ReportDialog, ReviewDialog, SetupDialog
+from .first_setup import Answers, looks_new, supported
+from .risks import risks
+from .undo import possible, reverse
 from .panel import FACE, JACK, NAME, PortPanel
 from .theme import CABLE, ERROR, LINK, MUTED, PLAIN, STYLE, TRUNK, cable_colors
 from .panel_layout import layout as panel_layout, short
@@ -46,7 +52,7 @@ class Worker(QThread):
         previous = self.service.log
         self.service.log = self.log.emit
         try: self.success.emit(self.operation())
-        except Exception as error: self.failure.emit(str(error))
+        except Exception as error: LOG.exception("Operation failed"); self.failure.emit(str(error))
         finally: self.service.log = previous
 
 
@@ -163,6 +169,12 @@ class PortEditor(QDialog):
         except ValueError as error: self.error.setText(str(error))
 
 
+def own_macs():
+    """This computer's hardware addresses, to notice the port it is plugged into."""
+    from PySide6.QtNetwork import QNetworkInterface
+    return [card.hardwareAddress() for card in QNetworkInterface.allInterfaces() if card.hardwareAddress()]
+
+
 def button(text, action, primary=False):
     widget = QPushButton(text)
     widget.clicked.connect(action)
@@ -172,6 +184,7 @@ def button(text, action, primary=False):
 
 class Window(QMainWindow):
     device_read = Signal(object, object)
+    crashed = Signal()
 
     def __init__(self, store, *, allow_simulation=False, auto_connect=False):
         super().__init__()
@@ -187,6 +200,7 @@ class Window(QMainWindow):
         self.attempt = self.probe = self.polling = self.live_port = self.parked = self.identity = None
         self.link_check = None
         self.reading = False
+        self.standing = ("", "")
         self.ready_text = ""
         self.device_read.connect(self.first_view)
         self.last_activity = 0
@@ -256,7 +270,10 @@ class Window(QMainWindow):
         toolbar.addWidget(self.view)
         toolbar.addWidget(self.search, 1)
         self.wizard_button = button("Provisioning wizard…", self.open_switch_wizard)
-        toolbar.addWidget(self.wizard_button)
+        self.vlan_button = button("Create or rename VLAN…", self.create_vlan)
+        self.setup_button = button("First-time setup…", self.first_setup)
+        self.setup_button.setToolTip("Give a new or erased switch its name, address and login")
+        for widget in (self.vlan_button, self.setup_button, self.wizard_button): toolbar.addWidget(widget)
         work.addLayout(toolbar)
         self.ports = PortPanel()
         self.ports.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -271,15 +288,13 @@ class Window(QMainWindow):
         inspector.addWidget(self.details, 1)
         self.configure_button = button("Configure port…", self.configure, True)
         inspector.addWidget(self.configure_button, 0, Qt.AlignmentFlag.AlignTop)
-        staged = QHBoxLayout()
-        self.pending = QLabel("No changes waiting")
-        staged.addWidget(self.pending, 1)
-        self.vlan_button = button("Create / rename VLAN…", self.create_vlan)
         self.clear_button = button("Discard changes", self.clear_changes)
         self.preview_button = button("Review and apply…", self.preview_changes, True)
-        self.startup_button = button("Save to startup…", self.save_startup)
-        for widget in (self.vlan_button, self.startup_button, self.clear_button, self.preview_button): staged.addWidget(widget)
-        work.addLayout(staged)
+        self.undo_button = button("Undo last change…", lambda: self.undo_change(self.standing[1]))
+        self.startup_button = button("Write to memory…", self.save_startup)
+        self.strip = ChangeStrip((self.preview_button, self.clear_button), (self.undo_button,), (self.startup_button,))
+        self.pending = self.strip.notes[0]; self.pending.setText("No changes waiting")
+        work.addWidget(self.strip)
         from .equipment_ui import EquipmentView
         self.equipment = EquipmentView()
         self.equipment.requested.connect(self.equipment_action)
@@ -311,7 +326,14 @@ class Window(QMainWindow):
         self.inventory.setPlaceholderText("Connect a device to see what it reported.")
         self.rail.add(self.inventory, "Output", "output", "What the device reported when it was read")
         self.history = HistoryPage()
+        self.history.undo_wanted.connect(self.undo_change)
         self.rail.add(self.history, "History", "history", "Changes sent, and their backups")
+        from .topology_ui import TopologyPage
+        self.topology = TopologyPage(store)
+        self.topology.vlans_wanted.connect(self.stage_vlans)
+        self.rail.add(self.topology, "Plan", "plan", "A diagram of your network, found or planned")
+        self.rail.report.clicked.connect(self.report_problem)
+        self.crashed.connect(lambda: self.connection_activity.text.setText("Something went wrong inside the app. If it keeps happening, choose Report a problem in the side menu."))
         from .provisioning.ui import ProvisioningPane
         self.provisioning = ProvisioningPane(store, self, allow_simulation=allow_simulation)
         self.rail.add(self.provisioning, "Routers", "router", "Routers and firewalls over a console cable or SSH")
@@ -372,7 +394,7 @@ class Window(QMainWindow):
     def show_header(self, _=None):
         """The connection bar belongs to the switch pages, and to a router reached over the console."""
         current = self.tabs.currentWidget()
-        shown = current not in (self.provisioning, self.firewall_api, self.saved_devices)
+        shown = current not in (self.provisioning, self.firewall_api, self.saved_devices, self.topology)
         self.switch_header.setVisible(shown or current is self.provisioning and self.provisioning.on_console)
         self.status.setVisible(shown)
 
@@ -419,7 +441,7 @@ class Window(QMainWindow):
 
     def try_next(self):
         """Look for a device on the next waiting port without blocking the controls."""
-        if not self.auto_check.isChecked() or self.busy or self.probe or self.closing or self.device or self.provisioning.on_console or self.changes.ports or self.changes.vlans: return
+        if not self.auto_check.isChecked() or self.busy or self.probe or self.closing or self.device or self.provisioning.on_console or self.changes: return
         port = self.auto.next_port(time.monotonic())
         if port is None: return
         transport = self.new_transport(port.device, None)
@@ -468,10 +490,10 @@ class Window(QMainWindow):
         """End the session, keeping staged changes for the same device."""
         port, self.live_port = self.live_port, None
         if self.service: self.service.transport.close()
-        if self.identity and (self.changes.ports or self.changes.vlans): self.parked = (self.identity, self.changes)
+        if self.identity and self.changes: self.parked = (self.identity, self.changes)
         self.leave_router(reason)
         self.service = self.device = self.identity = None
-        self.changes = ChangeSet()
+        self.changes, self.standing = ChangeSet(), ("", "")
         if port: self.auto.release(port)
         self.set_session("Not connected"); self.identify("No device connected")
         if not self.auto_check.isChecked(): self.show_manual(True)
@@ -594,7 +616,7 @@ class Window(QMainWindow):
         self.reading = False
         if isinstance(device, RouterSession): self.connection_activity.end(self.ready_text); return
         if device is not self.device or self.closing: return
-        if isinstance(device, Equipment): self.connection_activity.end(self.ready_text); return
+        if isinstance(device, Equipment): self.connection_activity.end(self.ready_text); self.topology.see(device); return
         if found.lost:
             port = self.live_port
             self.disconnected("The device stopped answering while its neighbors were being read.")
@@ -604,6 +626,7 @@ class Window(QMainWindow):
         attach(device, found.links)
         device.evidence |= found.outputs
         self.show_device(device)
+        self.topology.see(device)
         note = " Neighbors and addresses are incomplete: " + found.problem if found.problem else ""
         self.connection_activity.end(self.ready_text + note)
 
@@ -677,9 +700,15 @@ class Window(QMainWindow):
         for widget in (self.vlan_button, self.wizard_button): widget.setEnabled(available)
         for widget in (self.ports, self.view, self.search): widget.setEnabled(available or (self.device is not None and self.reading))
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
-        self.preview_button.setEnabled(available and bool(self.changes.ports or self.changes.vlans))
+        self.preview_button.setEnabled(available and bool(self.changes))
+        self.setup_button.setVisible(self.device is not None and supported(self.device) and self.live_or_simulated())
+        self.setup_button.setEnabled(available and not self.changes)
+        self.undo_button.setEnabled(available and self.standing[0] == "trial" and not self.changes and not possible(self.standing[1]))
+        self.topology.can_stage(available and not isinstance(self.device, Equipment))
+        savable = self.service is None or self.service.driver is None or bool(self.service.driver.save_command)
+        self.strip.show_state(self.pending.text(), self.standing[0] == "trial", self.standing[0] == "kept", savable, self.device is not None)
         self.startup_button.setEnabled(available and self.service is not None and self.service.driver is not None and bool(self.service.driver.save_command))
-        self.clear_button.setEnabled(not self.busy and bool(self.changes.ports or self.changes.vlans))
+        self.clear_button.setEnabled(not self.busy and bool(self.changes))
         self.send_button.setEnabled(self.service is not None and not self.busy and not router)
         self.raw.setEnabled(self.service is not None and not self.busy and not router)
         if router and self.provisioning.busy:
@@ -691,7 +720,7 @@ class Window(QMainWindow):
         if self.source.currentData() is None and not self.allow_simulation:
             self.connection_activity.text.setText("Select a detected COM port first. If none are listed, check the cable and driver, then Rescan.")
             return
-        if self.changes.ports or self.changes.vlans:
+        if self.changes:
             if QMessageBox.question(self, "Change session", "Discard staged changes and connect?") != QMessageBox.StandardButton.Yes: return
         port = self.source.currentData()
         driver_id = self.platform.currentData()
@@ -779,6 +808,7 @@ class Window(QMainWindow):
         self.ready_text = "Ready — " + session.hostname + "." + note
         self.connection_activity.end(self.ready_text)
         self.provisioning.adopt(session.service, session.snapshot)
+        self.topology.see(session.snapshot)
         self.tabs.setCurrentWidget(self.provisioning); self.show_header()
 
     def discovered(self, device):
@@ -803,9 +833,10 @@ class Window(QMainWindow):
             self.status.setText("State refreshed. " + "; ".join(device.warnings))
             self.show_device(device)
             return
+        self.standing = self.service.standing(device)
         up = sum(port.status == "connected" for port in device.ports.values())
         self.identify(device.hostname, device.model, "Version " + device.version, f"{up} of {len(device.ports)} ports linked", f"{len(device.vlans)} VLANs")
-        self.status.setText("State refreshed. " + ("; ".join(device.warnings) if device.warnings else "Select ports to begin."))
+        self.status.setText("State refreshed. " + ("; ".join(device.warnings) if device.warnings else "This looks like a new switch. Choose First-time setup to give it a name, an address and a login." if looks_new(device) and self.live_or_simulated() else "Your last change is running but not written to memory yet." if self.standing[0] == "trial" else "Select ports to begin."))
         self.show_device(device)
 
     def show_device(self, device):
@@ -949,7 +980,7 @@ class Window(QMainWindow):
             item.setSelected(port.name in selected and bool(item.flags()))
         if view: self.ports.show_cards([(name, len(list(ports))) for name, ports in groupby(values, key=group_name)])
         else: self.ports.show_panel(members)
-        parts = [f"{count} {word}{'s' * (count != 1)}" for count, word in ((len(self.changes.ports), "port"), (len(self.changes.vlans), "VLAN")) if count]
+        parts = [f"{count} {word}{'s' * (count != 1)}" for count, word in ((len(self.changes.ports), "port"), (len(self.changes.vlans) + len(self.changes.removed), "VLAN")) if count]
         self.pending.setText("Waiting to be applied: " + " and ".join(parts) if parts else "No changes waiting")
         used = sorted({int(port.vlan) for port in self.device.ports.values() if port.vlan.isdigit()})
         statuses = {port.status for port in self.device.ports.values()}
@@ -1041,6 +1072,57 @@ class Window(QMainWindow):
             self.render_ports()
             self.status.setText("Scenario staged. Review and apply to capture fresh state and approve commands.")
 
+    def live_or_simulated(self): return self.service is not None and (self.live_port is not None or self.service.transport.simulated)
+
+    def stage_vlans(self, wanted):
+        """Stage the VLANs of the network plan that this switch does not have yet."""
+        if self.busy or not self.device or isinstance(self.device, Equipment): return
+        import copy
+        candidate, missing = copy.deepcopy(self.changes), {n: name for n, name in wanted.items() if n not in self.device.vlans}
+        if not missing: QMessageBox.information(self, "Address plan", f"{self.device.hostname} already has every VLAN in the plan."); return
+        candidate.vlans |= missing
+        try: get_driver(self.device.driver_id).commands(candidate, self.device)
+        except ValueError as error: QMessageBox.warning(self, "Cannot stage these VLANs", str(error)); return
+        self.changes = candidate; self.render_ports(); self.tabs.setCurrentIndex(0)
+        self.status.setText(f"{len(missing)} VLANs staged on {self.device.hostname}. Choose Review and apply to see the commands.")
+
+    def undo_change(self, path):
+        """Stage the opposite of an earlier change and open the normal review."""
+        if self.busy or not path: return
+        if not self.device or isinstance(self.device, Equipment): QMessageBox.information(self, "Undo", "Connect to the switch this change was made on first."); return
+        if self.changes: QMessageBox.information(self, "Undo", "Apply or discard the staged changes first, so that the undo stands on its own."); return
+        try: changes, notes = reverse(path, self.device)
+        except ValueError as error: QMessageBox.warning(self, "Cannot undo this change", str(error)); return
+        if notes: QMessageBox.information(self, "Part of this change stays", "\n\n".join(notes))
+        self.changes = changes
+        self.tabs.setCurrentIndex(0); self.render_ports(); self.preview_changes()
+
+    def first_setup(self, last=None):
+        if self.busy or not self.device or self.changes: return
+        dialog = SetupDialog(self.device, last if isinstance(last, Answers) else None, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted: return
+        answers, service = dialog.answers(), self.service
+        def plan():
+            try: return service.plan_setup(answers)
+            except ValueError as error: return error
+        def planned(result):
+            if self.busy: QTimer.singleShot(50, lambda: planned(result)); return
+            if isinstance(result, ValueError):
+                QMessageBox.warning(self, "First-time setup", str(result)); self.first_setup(answers); return
+            warnings = ["From now on the console asks for this login too. Make sure the password is written down."] if answers.lock_console else []
+            note = result.device.persistence + (" Logging in with Telnet, which does not protect passwords, is turned off." if answers.remote else "") + " The password is hidden here and is never written to a log."
+            review = ReviewDialog(self.target(result.device), result.shown, (("Current configuration", result.device.running),), note, warnings, self, "Review first-time setup")
+            if review.exec() == QDialog.DialogCode.Accepted: self.run_device("Setting up the switch. Creating its key can take a few minutes on older models…", lambda: service.run_setup(result), self.applied)
+        self.run("Checking what the switch supports…", plan, planned)
+
+    def report_problem(self):
+        device = self.device or self.provisioning.snapshot
+        ReportDialog(lambda: compose(self.store.root, self.transcript.toPlainText(), device, re.sub("<[^>]+>|&nbsp;|■", " ", self.session.text()).strip()), self).exec()
+
+    def target(self, device):
+        how = "simulated" if self.service.transport.simulated else f"over the console cable on {self.live_port}" if self.live_port else "over SSH"
+        return f"{device.hostname}, {device.platform}, {how}"
+
     def clear_changes(self):
         self.changes = ChangeSet()
         self.render_ports()
@@ -1055,32 +1137,10 @@ class Window(QMainWindow):
         if self.busy:
             QTimer.singleShot(50, lambda: self.show_preview(preview))
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Review deployment")
-        dialog.resize(880, 730)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(label("Review native CLI", "brand"))
-        layout.addWidget(QLabel(f"Target: {preview.device.hostname} • {preview.device.platform} • {'SIMULATED' if self.service.transport.simulated else 'LIVE SERIAL'}"))
-        hint = QLabel("A before-backup is required before transmission. Errors stop deployment; partial changes are possible.\n" + preview.device.persistence)
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        tabs = QTabWidget()
-        for title, text in (("Exact commands", "\n".join(preview.commands)), ("Modeled diff", preview.diff), ("Current configuration", preview.device.running)):
-            editor = QPlainTextEdit(text)
-            editor.setReadOnly(True)
-            editor.setFont(QFont("Consolas", 10))
-            tabs.addTab(editor, title)
-        layout.addWidget(tabs)
-        layout.addWidget(button("Copy commands", lambda: QApplication.clipboard().setText("\n".join(preview.commands))))
-        approve = QCheckBox("I reviewed the target, selected interfaces, and commands.")
-        layout.addWidget(approve)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        apply = buttons.addButton("Apply and verify", QDialogButtonBox.ButtonRole.AcceptRole)
-        apply.setEnabled(False)
-        approve.toggled.connect(apply.setEnabled)
-        apply.clicked.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
+        known = self.device or preview.device  # what is plugged in was read earlier, not for the preview
+        warnings = risks(known, preview.changes, own_macs(), not self.service.transport.simulated and not self.live_port)
+        pages = (("What changes", preview.diff), ("Current configuration", preview.device.running))
+        dialog = ReviewDialog(self.target(preview.device), preview.commands, pages, preview.device.persistence, warnings, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.run_device("Applying commands and verifying resulting state…", lambda: self.service.apply(preview), self.applied)
 
@@ -1089,12 +1149,13 @@ class Window(QMainWindow):
         self.changes = ChangeSet()
         self.discovered(device)
         self.update_history()
-        self.status.setText(f"Configuration verified. {'Warning: ' + ', '.join(warnings) if warnings else ''}{'Not saved to startup yet. ' if self.service.driver.save_command else ''}Backups: {path}")
+        self.status.setText(f"Configuration verified. {'Warning: ' + ', '.join(warnings) if warnings else ''}{'Check that everything works, then write it to memory. ' if self.service.driver.save_command else ''}Backup: {path}")
 
     def save_startup(self):
         device, command = self.device, self.service.driver.save_command
-        if QMessageBox.question(self, "Save to startup", f"Send this command to {device.hostname}?\n\n{command}\n\nEverything now running replaces the startup configuration, including changes made outside this app. Staged changes that are not applied yet are not included.") != QMessageBox.StandardButton.Yes: return
+        if QMessageBox.question(self, "Write to memory", f"Send this command to {device.hostname}?\n\n{command}\n\nThe settings it is using now will be loaded after every reboot, including changes made outside this app. If it asks whether to overwrite the old ones, the app answers yes. Staged changes that are not applied yet are not included.") != QMessageBox.StandardButton.Yes: return
         def saved(path):
+            self.standing = ("kept", "")
             self.update_history(); self.connection_activity.end(self.ready_text)
             self.status.setText(f"Saved to startup on {device.hostname}. The configuration will survive a reboot.")
         self.run("Saving to startup configuration…", lambda: self.service.save_startup(device), saved)
@@ -1162,7 +1223,10 @@ def main():
     app.setStyleSheet(STYLE)
     data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "VisualSwitchConfigurator"
     problems = load_libraries(data / "libraries")
-    window = Window(Store(data), auto_connect=True)
+    from .report import install
+    opened = []
+    install(data, lambda: opened and opened[0].crashed.emit())
+    window = Window(Store(data), auto_connect=True); opened.append(window)
     window.show()
     if problems: QMessageBox.warning(window, "Command library not loaded", "These files in the libraries folder were skipped:\n\n" + "\n".join(problems))
     sys.exit(app.exec())

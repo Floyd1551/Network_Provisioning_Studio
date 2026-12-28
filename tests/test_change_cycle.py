@@ -133,11 +133,11 @@ class UndoTests(Base):
 
     def test_unsaved_changes_are_remembered_until_written_to_memory(self):
         service, device = self.open()
-        self.assertEqual(service.unsaved(device), "")
+        self.assertEqual(service.standing(device), ("", ""))
         after, path, _ = self.change(service, ChangeSet({GI + "2": dict(description="Trial")}))
-        self.assertEqual(service.unsaved(after), path)
-        self.assertEqual(service.unsaved(device), "", "after a reboot the old settings are back")
-        service.save_startup(after); self.assertEqual(service.unsaved(after), "")
+        self.assertEqual(service.standing(after), ("trial", str(path)))
+        self.assertEqual(service.standing(device), ("", ""), "after a reboot the old settings are back")
+        service.save_startup(after); self.assertEqual(service.standing(after), ("kept", ""))
 
 
 class RiskTests(Base):

@@ -43,7 +43,7 @@ The **Interfaces** tab shows each port's address and link for both console and S
 
 Select a port to stage an address, or **Turn on** / **Turn off**, then choose **Review staged changes**. Ports can be switched on Cisco (physical and VLAN interfaces), FortiGate (physical), Junos and RouterOS. The port's configured state is read again afterwards; the link may take longer to come up.
 
-**Save to startup** on Cisco IOS / IOS-XE sends `write memory` after you confirm. It first checks that the running configuration is the one last shown, and reports success only if the device answers `[OK]`. If the device asks for an extra confirmation, the app declines and leaves it to you.
+**Write to memory** on Cisco IOS / IOS-XE sends `write memory` after you confirm. It first checks that the running configuration is the one last shown, and reports success only if the device answers `[OK]`. If the device asks for an extra confirmation, the app declines and leaves it to you.
 
 ## Workflow
 
@@ -75,7 +75,7 @@ Version 0.5 adds a separate `services` draft section. Its [network service scena
 
 | Driver | Persistence behavior |
 | --- | --- |
-| IOS / IOS-XE, AOS-CX | Running configuration. On IOS, use **Save to startup** after validation; on AOS-CX, save manually |
+| IOS / IOS-XE, AOS-CX | Running configuration. On IOS, use **Write to memory** after validation; on AOS-CX, save manually |
 | FortiOS | Applied and persisted automatically in supported automatic-save mode |
 | Junos | Successful commit persists across reboot |
 | RouterOS | Each command applies and persists immediately |

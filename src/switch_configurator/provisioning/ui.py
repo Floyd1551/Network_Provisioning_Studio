@@ -4,6 +4,7 @@ from PySide6.QtCore import QThread, Signal, QTimer
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
     QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QDialog,
     QDialogButtonBox, QMessageBox, QFileDialog, QCheckBox, QInputDialog, QTreeWidgetItem)
+from ..report import LOG
 from .drivers import DRIVERS
 from .model import Intent
 from .service import ProvisioningService
@@ -29,7 +30,7 @@ class Job(QThread):
         old = self.service.log
         self.service.log = self.output.emit
         try: self.done.emit(self.operation())
-        except Exception as e: self.failed.emit(str(e))
+        except Exception as e: LOG.exception("Router operation failed"); self.failed.emit(str(e))
         finally: self.service.log = old
 
 
@@ -111,7 +112,7 @@ class ProvisioningPane(QWidget):
         self.connect_button = QPushButton("Connect router / firewall")
         self.connect_button.clicked.connect(self.connect_device); row.addWidget(self.connect_button)
         self.refresh_button = QPushButton("Refresh discovery"); self.refresh_button.clicked.connect(self.refresh); row.addWidget(self.refresh_button)
-        self.startup_button = QPushButton("Save to startup…"); self.startup_button.clicked.connect(self.save_startup); row.addWidget(self.startup_button); row.addStretch()
+        self.startup_button = QPushButton("Write to memory…"); self.startup_button.clicked.connect(self.save_startup); row.addWidget(self.startup_button); row.addStretch()
         layout.addLayout(row)
         self.credentials = QWidget(); form = QFormLayout(self.credentials)
         hostrow = QHBoxLayout()
@@ -204,7 +205,7 @@ class ProvisioningPane(QWidget):
 
     def save_startup(self):
         snapshot, command = self.snapshot, self.service.driver.save_command
-        if QMessageBox.question(self, "Save to startup", f"Send this command to {snapshot.hostname}?\n\n{command}\n\nEverything now running replaces the startup configuration, including changes made outside this app.") != QMessageBox.StandardButton.Yes: return
+        if QMessageBox.question(self, "Write to memory", f"Send this command to {snapshot.hostname}?\n\n{command}\n\nEverything now running replaces the startup configuration, including changes made outside this app.") != QMessageBox.StandardButton.Yes: return
         def saved(path): self.status.setText(f"Saved to startup on {snapshot.hostname}. The configuration will survive a reboot.")
         self.run(lambda: self.service.save_startup(snapshot), saved)
 

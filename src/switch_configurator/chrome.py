@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl, QVariantAnimation, 
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSplitter,
     QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from .undo import possible
 from .theme import CABLE, LINE, MUTED, PLATE, RAIL, RAISED, SOCKET, TEXT, face
 
 
@@ -55,6 +56,10 @@ class RailButton(QAbstractButton):
         p.drawRect(QRectF(1, 3, 20, 16)); p.drawLine(1, 8, 21, 8); p.drawLine(1, 14, 21, 14)
         for x, y in ((8, 3), (15, 3), (11, 8), (8, 14), (15, 14)): p.drawLine(x, y, x, y + 5)
 
+    def draw_plan(self, p):
+        p.drawRect(QRectF(7, 1, 8, 6)); p.drawRect(QRectF(0, 15, 8, 6)); p.drawRect(QRectF(14, 15, 8, 6))
+        p.drawPolyline([QPointF(4, 15), QPointF(4, 11), QPointF(18, 11), QPointF(18, 15)]); p.drawLine(11, 7, 11, 11)
+
     def draw_saved(self, p): p.drawPolygon([QPointF(5, 1), QPointF(17, 1), QPointF(17, 21), QPointF(11, 16), QPointF(5, 21)])
 
 
@@ -67,6 +72,7 @@ class Rail(QWidget):
         self.tabs, self.group = tabs, QButtonGroup(self)
         self.column = QVBoxLayout(self); self.column.setContentsMargins(8, 14, 8, 12); self.column.setSpacing(2)
         self.column.addStretch()
+        self.report = QPushButton("Report a\nproblem"); self.report.setObjectName("quiet"); self.report.setToolTip("Save what the app knows about a fault, without passwords"); self.column.addWidget(self.report)
         note = QLabel(version); note.setObjectName("muted"); note.setAlignment(Qt.AlignmentFlag.AlignCenter); self.column.addWidget(note)
         tabs.currentChanged.connect(self.follow)
 
@@ -143,6 +149,8 @@ class EmptyTree(QTreeWidget):
 
 
 class HistoryPage(QWidget):
+    undo_wanted = Signal(str)
+
     def __init__(self):
         super().__init__()
         column = QVBoxLayout(self)
@@ -153,7 +161,8 @@ class HistoryPage(QWidget):
         self.list.setColumnWidth(0, 170); self.list.setColumnWidth(1, 200)
         self.commands = QPlainTextEdit(); self.commands.setReadOnly(True); self.commands.setPlaceholderText("Select a change to see the commands that were sent.")
         split.addWidget(self.list); split.addWidget(self.commands); split.setSizes([640, 520])
-        row = QHBoxLayout(); row.addStretch()
+        row = QHBoxLayout(); self.why = QLabel(); self.why.setObjectName("muted"); self.why.setWordWrap(True); row.addWidget(self.why, 1)
+        self.undo = QPushButton("Undo this change…"); self.undo.setEnabled(False); self.undo.clicked.connect(lambda: self.undo_wanted.emit(self.folder())); row.addWidget(self.undo)
         self.open = QPushButton("Open backup folder"); row.addWidget(self.open); column.addLayout(row)
         self.root = ""
         self.list.currentItemChanged.connect(self.show_commands)
@@ -175,6 +184,8 @@ class HistoryPage(QWidget):
         if not self.list.currentItem(): self.commands.clear()
 
     def show_commands(self, item, _=None):
+        reason = possible(item.data(0, Qt.ItemDataRole.UserRole)) if item else ""
+        self.undo.setEnabled(bool(item) and not reason); self.why.setText(reason)
         if not item: self.commands.clear(); return
         try: self.commands.setPlainText((Path(item.data(0, Qt.ItemDataRole.UserRole)) / "commands.txt").read_text(encoding="utf-8"))
         except OSError: self.commands.setPlainText("The commands for this change are not stored as text. Open the backup folder to see its files.")

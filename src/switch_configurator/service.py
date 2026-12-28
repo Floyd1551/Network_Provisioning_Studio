@@ -192,9 +192,9 @@ class Service:
         from .first_setup import carry_out
         return carry_out(self, plan)
 
-    def unsaved(self, device):
-        """The folder of the latest change that still needs writing to memory, if there is one."""
-        return self.store.unsaved(device, self.driver.normalize_config) if self.driver and self.driver.save_command else ""
+    def standing(self, device):
+        """Whether the latest change is only running ("trial") or written to memory ("kept"), and its folder."""
+        return self.store.standing(device, self.driver.normalize_config) if self.driver and self.driver.save_command else ("", "")
 
     def save_startup(self, device):
         from .startup import save

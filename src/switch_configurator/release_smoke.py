@@ -68,7 +68,7 @@ def run(report: Path):
                 window.tabs.setCurrentIndex(index); app.processEvents()
                 assert not window.grab().isNull()
             window.close(); app.processEvents()
-            results["checks"].append("All seven GUI pages render")
+            results["checks"].append("All eight GUI pages render")
         results["passed"] = True
     except Exception:
         results["passed"] = False

@@ -48,6 +48,18 @@ Some brands write `vlan 10` and then `untagged 1-12`, instead of naming the VLAN
 | `neighbor_table = "ruled"` | The neighbor table has a line of dashes marking its columns. |
 | `leave_access`, `leave_trunk` | Commands to send before a port changes mode. |
 
+**Writing to memory**
+
+A `[switch.save]` section adds **Write to memory**. Give it `confirmed`, `check` or both, so that the app can prove the save worked.
+
+| Entry | Meaning |
+| --- | --- |
+| `command` | The command that saves the running configuration. |
+| `question` | Pattern for the one yes/no question it may ask. The app answers `y` once, because the user has already agreed to the save. Write flags inside a group, such as `(?i:overwrite)`. |
+| `confirmed` | Pattern in the answer that proves it was saved. |
+| `check` | A read command. Its output is compared with the running configuration. |
+| `same` | Look for this pattern in the output of `check` instead of comparing. |
+
 **Current switch libraries**
 
 | Family | Port and access VLAN changes | Trunk changes |

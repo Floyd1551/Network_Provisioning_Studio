@@ -42,8 +42,8 @@ class StartTests(test_auto_window.AutoWindowTests):
 
     def test_the_side_menu_opens_every_page(self):
         w = self.window
-        self.assertEqual(w.tabs.count(), 7)
-        for index in range(7):
+        self.assertEqual(w.tabs.count(), 8)
+        for index in range(8):
             w.rail.group.button(index).click(); self.assertEqual(w.tabs.currentIndex(), index)
         w.tabs.setCurrentIndex(0); self.assertTrue(w.rail.group.button(0).isChecked())
 

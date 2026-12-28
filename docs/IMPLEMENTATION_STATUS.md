@@ -10,7 +10,8 @@ This status distinguishes implemented software from physical device qualificatio
 | 2 — Hardware validation | Read-only evidence capture implemented. All physical validation pending; Cisco 3750X-48 at home is the intended first lab device, firmware unknown. |
 | 3 — Saved inventory and secure credentials | Implemented: searchable site/role metadata, Windows Credential Manager, switch/router SSH, switch serial and firewall HTTPS profiles. PAN-OS vsys and Check Point domain/layer/package/gateway scope can be saved. |
 | 4 — Provisioning scenarios | Existing 12 guided scenarios implemented; see PROVISIONING_WIZARD.md. |
-| 5 — Recovery | Deferred at the user's request. |
+| 5 — Recovery | Port and VLAN changes on switches can be undone after review. Routers, firewalls and other equipment have backups only. Nothing is rolled back automatically. Tested in simulation only. |
+| Change workflow, first-time setup, network plan, problem report | Implemented; see [CHANGE_WORKFLOW.md](CHANGE_WORKFLOW.md). First-time setup covers Cisco IOS/IOS-XE switches over the console cable. Tested in simulation only. |
 | Auto-connect | Implemented for switch platforms over USB console cables: speed detection, login, enable, identification, retry and link checks. Tested against scripted consoles only. |
 | Front panel and connected devices | Implemented for all switch platforms: panel per stack member, inferred uplinks, neighbors and learned addresses per port. Tested against synthetic output only; output formats other than Cisco IOS are unconfirmed. |
 | Command libraries and other device types | Engine and eleven libraries implemented: HPE/H3C Comware, HP ProCurve/ArubaOS-Switch, Huawei S-series, Ruckus/Brocade FastIron and Cisco Small Business switches, Cisco AireOS wireless controllers, APC rack PDUs, APC and CyberPower battery backups, Opengear and Lantronix SLC console servers. User libraries load from the data folder. Simulated only. |

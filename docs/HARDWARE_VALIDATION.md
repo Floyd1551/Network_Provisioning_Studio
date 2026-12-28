@@ -30,8 +30,8 @@ A live discovery capture is evidence of discovery only. Provisioning remains unv
 | Access-port scenario on an unused lab port | Not tested |
 | Trunk scenario with explicit allowed VLANs | Not tested |
 | Configuration readback and independent traffic observation | Not tested |
-| Startup configuration persistence | Not tested; use Save to startup on Cisco IOS, then reboot and compare |
+| Startup configuration persistence | Not tested; use Write to memory, then reboot and compare |
 
 Comware, ProCurve, Huawei, FastIron and Cisco Small Business switches, AireOS wireless controllers, APC rack PDUs, APC and CyberPower battery backups, and Opengear and Lantronix console servers, and every router and firewall over the console cable: nothing has been tested on hardware. Try reading first, then one change on an unused port, a test network or an empty outlet.
 
-Record deployment history paths and independent observations per scenario. A successful app readback confirms modeled configuration fields, not end-to-end traffic behavior. Phase 5 recovery work remains deferred.
+Record deployment history paths and independent observations per scenario. A successful app readback confirms modeled configuration fields, not end-to-end traffic behavior. Undo of port and VLAN changes also needs a hardware check.

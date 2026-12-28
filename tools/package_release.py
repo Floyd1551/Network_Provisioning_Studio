@@ -21,7 +21,7 @@ subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "
                 "--collect-submodules", "netmiko", "--copy-metadata", "netmiko", str(root / "launcher.py")], cwd=root, check=True)
 folder = root / "dist" / name
 shutil.copytree(root / "docs", folder / "docs", dirs_exist_ok=True)
-shutil.copy2(root / "README.md", folder / "README.md")
+for file in ("README.md", "LICENSE", "NOTICE", "CONTRIBUTING.md"): shutil.copy2(root / file, folder / file)
 shutil.copy2(root / "requirements-build.txt", folder / "requirements-build.txt")
 licenses = folder / "third-party-licenses"
 licenses.mkdir(exist_ok=True)

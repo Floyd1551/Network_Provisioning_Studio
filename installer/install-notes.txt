@@ -4,7 +4,7 @@ Setup installs the application for your Windows account. Python and administrato
 
 Your USB console cable may need its manufacturer's driver.
 
-Device support is feature-specific. No real device has been tested yet and automatic recovery/rollback is not included in this release candidate. Review the documentation before using real equipment.
+Device support is feature-specific. No real device has been tested yet and nothing is rolled back automatically. Review the documentation before using real equipment.
 
 Saved devices, history and configuration backups live in:
 %LOCALAPPDATA%\VisualSwitchConfigurator

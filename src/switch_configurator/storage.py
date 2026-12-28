@@ -56,7 +56,7 @@ class Store:
             (path / "after.cfg").write_text(after.running, encoding="utf-8")
             intent = json.loads((path / "intent.json").read_text(encoding="utf-8")) if (path / "intent.json").exists() else {}
             if "before" in intent and hasattr(after, "ports"):
-                (path / "intent.json").write_text(json.dumps(intent | {"after": self.settings(after, intent)}, indent=2), encoding="utf-8")
+                (path / "intent.json").write_text(json.dumps(intent | {"after": self.settings(after, intent), "hostname_after": after.hostname}, indent=2), encoding="utf-8")
         with self.db() as db: db.execute("UPDATE history SET status=? WHERE id=?", (status, path.name))
 
     @staticmethod
@@ -65,18 +65,19 @@ class Store:
         numbers = sorted({int(n) for n in intent["vlans"]} | set(intent["removed"]))
         return {"ports": {name: copy.deepcopy(device.ports[name].config) for name in intent["ports"] if name in device.ports}, "vlans": {str(n): device.vlans.get(n) for n in numbers}}
 
-    def unsaved(self, device, normalize):
-        """The latest change on this device, if it is still running but was never written to memory."""
+    def standing(self, device, normalize):
+        """("trial", folder) when the latest change runs but was not written to memory, ("kept", "") when it was, else ("", "")."""
+        def matches(path, name): return normalize((Path(path) / name).read_text(encoding="utf-8")) == normalize(device.running)
         for _, hostname, status, path in self.history():
-            if hostname != device.hostname: continue
             try:
                 intent = json.loads((Path(path) / "intent.json").read_text(encoding="utf-8"))
+                if device.hostname not in (hostname, intent.get("hostname_after")): continue  # first-time setup renames it
                 if intent.get("driver") != device.driver_id or intent.get("model", device.model) not in ("", device.model): continue
-                if status == "saved to startup": return ""
+                if status == "saved to startup": return ("kept", "") if matches(path, "before.cfg") else ("", "")
                 if not status.startswith("verified"): continue
-                return path if normalize((Path(path) / "after.cfg").read_text(encoding="utf-8")) == normalize(device.running) else ""
+                return ("trial", path) if matches(path, "after.cfg") else ("", "")
             except (OSError, ValueError): continue
-        return ""
+        return "", ""
 
     def history(self):
         with self.db() as db: return db.execute("SELECT date,device,status,path FROM history ORDER BY date DESC, rowid DESC LIMIT 100").fetchall()

@@ -92,6 +92,7 @@ class LoginBroker(QObject):
     def _show(self, pending):
         if pending["cancelled"](): return
         request = pending["request"]
+        if request.kind == "setup": self._ask_setup(pending); return
         dialog = self.dialog = LoginDialog(request, self.book, self.last, self.remember, self.parent())
         def finished(result):
             if self.dialog is dialog: self.dialog = None
@@ -100,6 +101,16 @@ class LoginBroker(QObject):
                 if request.kind == "enable": answer = Login(self.last.username, self.last.password, answer.secret)
                 self.last, self.remember, self.used = answer, dialog.remember_name(), True
                 pending["login"] = answer
+            pending["done"].set(); dialog.deleteLater()
+        dialog.finished.connect(finished)
+        dialog.open()
+
+    def _ask_setup(self, pending):
+        from .dialogs import NewDeviceDialog
+        dialog = self.dialog = NewDeviceDialog(self.parent())
+        def finished(result):
+            if self.dialog is dialog: self.dialog = None
+            if result == QDialog.DialogCode.Accepted: pending["login"] = Login()
             pending["done"].set(); dialog.deleteLater()
         dialog.finished.connect(finished)
         dialog.open()

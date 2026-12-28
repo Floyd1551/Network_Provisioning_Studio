@@ -39,9 +39,14 @@ QLabel#brand {{ font-family:'Bahnschrift','Segoe UI'; font-size:25px; font-weigh
 QLabel#heading {{ font-family:'Bahnschrift','Segoe UI'; font-size:17px; font-weight:600; }}
 QLabel#muted, QLabel#eyebrow {{ color:{MUTED}; }}
 QLabel#error {{ color:{ERROR}; }}
+QLabel#warning {{ background:#3a2a24; border-left:4px solid {ERROR}; padding:10px 12px; }}
 QPushButton {{ background:#343b40; border:1px solid #343b40; padding:8px 14px; border-radius:5px; }}
 QPushButton:hover {{ background:#414a50; border-color:#414a50; }}
 QPushButton:focus {{ border:1px solid {CABLE}; }}
+QPushButton#quiet {{ background:transparent; border-color:transparent; color:{MUTED}; padding:6px 2px; font-size:12px; }}
+QPushButton#quiet:hover {{ color:{TEXT}; background:{RAISED}; }}
+QPushButton#quiet:focus {{ border:1px solid {CABLE}; }}
+QTableWidget {{ background:{FIELD}; border:1px solid {LINE}; gridline-color:#262c30; }}
 QPushButton:checked {{ background:#4b565d; border-color:#4b565d; }}
 QPushButton#primary {{ background:{CABLE}; color:{CABLE_INK}; border-color:{CABLE}; font-weight:600; }}
 QPushButton#primary:enabled:hover {{ background:#b4e1f8; }}

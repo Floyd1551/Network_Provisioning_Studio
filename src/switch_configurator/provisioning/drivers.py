@@ -182,7 +182,7 @@ class IOSRouter(Driver):
     model_pattern = r"(?im)^\s*cisco\s+(\S+)[^\n]*(?:processor|bytes of memory)"
     capabilities += ("ports",)
     closing, save_command = 1, "write memory"
-    persistence = "Running configuration only. Use Save to startup to keep changes after a reboot."
+    persistence = "Running configuration only. Use Write to memory to keep changes after a reboot."
     def switch_port(self, name, on): return ["interface " + name, "no shutdown" if on else "shutdown", "exit"]
     policy_warnings = ["IOS ACLs are stateless, not a stateful firewall. Each new ACL is attached inbound and ends in implicit deny.",
                        "The egress interface is validated for planning but IOS interface ACLs do not match egress; the rule matches the specified destination prefix."]

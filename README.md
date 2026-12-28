@@ -2,7 +2,7 @@
 
 **Windows installer:** run `NetworkProvisioningStudio-1.0.0rc2-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
 
-**Portable Windows release:** extract the release ZIP and run `NetworkProvisioningStudio.exe`. No Python installation is needed for the packaged app. See [installation, upgrades and release limitations](docs/RELEASE.md). This release candidate is ready for local review and lab qualification; physical-device validation remains pending and automatic recovery is deferred.
+**Portable Windows release:** extract the release ZIP and run `NetworkProvisioningStudio.exe`. No Python installation is needed for the packaged app. See [installation, upgrades and release limitations](docs/RELEASE.md). This release candidate is ready for local review and lab qualification; physical-device validation remains pending.
 
 A Windows desktop MVP using Python, PySide6, pySerial and SQLite. The GUI edits a vendor-neutral configuration model; platform-specific drivers create native CLI; a serial transport exchanges commands with the switch. Stateful demos exercise each supported platform without hardware. See [supported platforms and limitations](docs/SUPPORTED_PLATFORMS.md).
 
@@ -15,6 +15,10 @@ The current development build also includes **Saved** devices: searchable invent
 **Coverage is feature-specific, not universal.** Cisco IOS/IOS-XE, Fortinet FortiOS, Juniper Junos/SRX, Aruba AOS-CX and MikroTik RouterOS have managed CLI provisioning features. The **Firewalls** workspace adds bounded access-rule provisioning for Palo Alto PAN-OS, Check Point Management and SonicWall SonicOS. Their SSH adapters remain discovery-only. All adapters are experimental and hardware-untested. See the [router/firewall matrix](docs/ROUTER_FIREWALL.md) and [API workflow and restrictions](docs/FIREWALL_APIS.md) before connecting hardware.
 
 Version 0.5 added **Network services**: seven IOS/IOS-XE scenarios for DNS, NTP, DHCP, IPv6 addressing/static routes, OSPFv2 and existing VLAN interface IPv4; Junos supports DNS/NTP. Version 0.6 adds a RouterOS WireGuard interface/peer/route scenario and the three native firewall API adapters. API drafts can be saved, loaded and reviewed with explicit target and policy scope. Services use native review, backups and configuration readback. See [network services](docs/NETWORK_SERVICES.md).
+
+## What it is for
+
+Used enterprise switches are cheap and good, but hard to configure without training. This app lets you plug in a cable, see the ports, change them and undo mistakes, and it lets experienced people do the same work faster. Changes are **staged**, then **running**, then **written to memory** once you are happy. See [the change workflow](docs/CHANGE_WORKFLOW.md), which also covers first-time setup, the network plan and problem reports.
 
 ## Run
 
@@ -87,7 +91,7 @@ The GUI excludes routed ports, EtherChannel members and template-derived interfa
 - Verification compares requested fields against a fresh parsed configuration and reports selected ports in error/inactive states. It does not prove end-to-end connectivity or that a disconnected port will establish a link. Unsupported or incomplete required discovery fails closed.
 - Most platforms apply commands sequentially; failures can leave partial changes. Full original configuration is retained for operator-led recovery. Junos uses a candidate, requires a clean candidate, and runs `commit check` then `commit`; cleanup discards only this session's uncommitted edits. There is no automatic rollback of committed changes.
 - Parser defaults represent common IOS defaults, not every platform's effective behavior. Global inherited STP settings, advanced PoE options, templates and unusual interface syntax need further platform-specific qualification.
-- **Junos changes are committed and persist across reboot.** Other drivers change running configuration only; on Cisco IOS / IOS-XE, **Save to startup** keeps them after a reboot, and elsewhere saving is a manual action in raw console. The review dialog explains this distinction. No reload is performed.
+- **Junos changes are committed and persist across reboot.** Other drivers change the running configuration only; **Write to memory** keeps it after a reboot. The review dialog explains this distinction. No reload is performed.
 - Raw console deliberately bypasses managed deployment safeguards. Opening it disconnects managed access and clears staged changes; reconnect to discover state afterward. Raw output is not persisted, but may contain credentials echoed by the device.
 - Backups and history live under `%LOCALAPPDATA%\VisualSwitchConfigurator`. Configuration may contain secrets. Files are plaintext and inherit the local user's directory permissions.
 
@@ -125,3 +129,7 @@ Tests cover discovery, multi-port apply/readback, command injection, VLAN valida
 Hardware fixture captures across supported OS families and releases; managed policy deployment for PAN-OS, Check Point and SonicOS; IPv6, dynamic routing, VPN, DHCP, DNS/NTP and advanced firewall inspection; accurate chassis/module templates; durable rollback; SSH in the Layer 2 switch workspace; a signed Windows installer. These remain outside this release. Router/firewall SSH, standalone routed IPv4 addressing and static routes are implemented within the documented per-platform limits.
 
 Command reference used for STP behavior: [Cisco PortFast and BPDU Guard](https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/10586-65.html), [Cisco IOS-XE layer 2 commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-9/command_reference/b_179_9300_cr/layer_2_3_commands.html).
+
+## License
+
+Open source under the [Apache License 2.0](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Bundled components keep their own licenses.
