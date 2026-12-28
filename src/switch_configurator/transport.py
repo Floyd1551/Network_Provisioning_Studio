@@ -318,7 +318,16 @@ class DemoTransport:
             return "\n".join(result)
         if command == "show power inline":
             return "\n".join(f"{name} {'off' if p.config['poe'] == 'never' else 'auto'} {'on' if i < 12 and p.config['poe'] != 'never' else 'off'} {6.4 if i < 12 and p.config['poe'] != 'never' else 0.0} Ieee PD" for i, (name, p) in enumerate(self.ports.items()))
-        if command == "show cdp neighbors detail": return "Device ID: DIST-01\nInterface: TenGigabitEthernet1/1/1, Port ID (outgoing port): TenGigabitEthernet1/0/1"
+        if command == "show cdp neighbors detail":
+            return ("Device ID: DIST-01\n  IP address: 10.0.99.1\nPlatform: cisco C9500-24Y4C,  Capabilities: Router Switch\nInterface: TenGigabitEthernet1/1/1,  Port ID (outgoing port): TenGigabitEthernet1/0/1\n"
+                    "-------------------------\nDevice ID: SEP001122334455\n  IP address: 10.0.20.11\nPlatform: Cisco IP Phone 8841,  Capabilities: Host Phone\nInterface: GigabitEthernet1/0/1,  Port ID (outgoing port): Port 1")
+        if command == "show lldp neighbors detail":
+            return "------------------------------------------------\nLocal Intf: Gi1/0/2\nChassis id: 00aa.bb00.0002\nPort id: eth0\nSystem Name: AP-LOBBY\nManagement Addresses:\n    IP: 10.0.10.42"
+        if command == "show lldp neighbors": return "Device ID           Local Intf     Hold-time  Capability      Port ID"
+        if command == "show mac address-table":
+            up = [line.split()[0] for line in self.command("show interfaces status").splitlines() if " connected " in line]
+            access = [f"  {self.ports[n].config['access_vlan']}    00aa.bb00.{i:04x}    DYNAMIC     {n}" for i, n in enumerate(up) if not n.startswith("Ten")]
+            return "\n".join(access + [f"  10    00cc.dd00.{i:04x}    DYNAMIC     Te1/1/1" for i in range(40)])
         if command == "show inventory": return 'NAME: "Switch 1", DESCR: "Demo Catalyst 9300"\nPID: C9300-24P, VID: V01, SN: SIMULATED'
         if command == "show switch": return "Switch# Role Mac Address Priority Version State\n*1 Active 0000.0000.0001 15 V01 Ready"
         if command in ("terminal length 0", "terminal width 511", "configure terminal"): return ""

@@ -62,8 +62,9 @@ After discovery, select ports or use a provisioning wizard to stage changes, ins
 ## Implemented scope
 
 - COM discovery; serial connection; model/version identification; raw inventory and stack-member evidence.
-- Running-config, VLAN, physical-interface and link-state parsing; optional PoE and CDP neighbor discovery.
-- Inferred port layout, VLAN/state sorting, search, inspector, multi-selection, right-click editing and pending-change markers.
+- Running-config, VLAN, physical-interface and link-state parsing; optional PoE status.
+- What is connected to each port: CDP/LLDP neighbors and learned MAC addresses, including those on port-channels. Formats other than Cisco IOS are unconfirmed on hardware.
+- Two-row front panel per stack member with uplinks apart (positions inferred from interface names), VLAN/state grouping, search by neighbor or MAC address, inspector, multi-selection, right-click editing and pending-change markers.
 - Every platform: description, administrative state, access/trunk intent, access/native/allowed VLANs and VLAN creation, subject to the platform restrictions below.
 - Cisco IOS/IOS-XE also retains voice VLAN, PoE auto/never, speed, duplex, PortFast and BPDU Guard. Arista EOS also supports PortFast and BPDU Guard. Unsupported fields are disabled; loading a profile reports skipped fields.
 - VLAN renaming where supported (excluded on Junos and EXOS); built-in role profiles and custom SQLite profiles.

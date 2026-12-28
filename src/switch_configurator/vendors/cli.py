@@ -17,7 +17,9 @@ class EOS(Driver):
     fingerprint = r"\bArista\b"
     status_command = "show interfaces status"
     vlan_command = "show vlan"
-    optional = ("show inventory", "show lldp neighbors detail")
+    optional = ("show inventory",)
+    neighbor_commands = ("show lldp neighbors detail",)
+    address_commands = ("show mac address-table",)
     interface_pattern = r"Ethernet\d+(?:/\d+){0,2}"
     capabilities = CORE | {"portfast", "bpduguard"}
 
@@ -72,6 +74,7 @@ class NXOS(EOS):
     interface_pattern = r"Ethernet\d+/\d+(?:/\d+)?"
     capabilities = CORE
     vlan_command = "show vlan brief"
+    neighbor_commands = ("show cdp neighbors detail", "show lldp neighbors detail")
 
 
 class ArubaCX(Driver):
@@ -81,7 +84,9 @@ class ArubaCX(Driver):
     setup = ("no page",)
     status_command = "show interface brief"
     vlan_command = "show vlan"
-    optional = ("show system", "show lldp neighbor-info")
+    optional = ("show system",)
+    neighbor_commands = ("show lldp neighbor-info",)
+    address_commands = ("show mac-address-table",)
     interface_pattern = r"\d+/\d+/\d+(?::\d+)?"
 
     def parse(self, outputs):
@@ -150,7 +155,9 @@ class DellOS10(Driver):
     running_command = "show running-configuration"
     status_command = "show interface status"
     vlan_command = "show vlan"
-    optional = ("show inventory", "show lldp neighbors")
+    optional = ("show inventory",)
+    neighbor_commands = ("show lldp neighbors",)
+    address_commands = ("show mac address-table",)
     interface_pattern = r"ethernet\d+/\d+/\d+(?::\d+)?"
 
     def parse(self, outputs):
@@ -216,7 +223,8 @@ class JetStream(Driver):
     version_command = "show system-info"
     status_command = "show interface status"
     vlan_command = "show vlan"
-    optional = ()
+    neighbor_commands = ("show lldp neighbor-information interface",)
+    address_commands = ("show mac address-table", "show mac address-table all")
     interface_pattern = r"(?:gigabitEthernet|ten-gigabitEthernet|fastEthernet) \d+/\d+/\d+"
 
     @property

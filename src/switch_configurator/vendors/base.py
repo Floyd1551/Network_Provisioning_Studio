@@ -57,6 +57,8 @@ class Driver:
     running_command = "show running-config"
     setup = ("terminal length 0",)
     optional = ()
+    neighbor_commands = ()
+    address_commands = ()  # alternatives; the first one the device accepts is used
     capabilities = CORE
     interface_pattern = r"(?!)"
     persistence = "Changes affect running-config only; startup-config is not saved."
@@ -132,7 +134,9 @@ class CiscoIOS(Driver):
     fingerprint = r"Cisco.*(?:IOS|Internetwork Operating)"
     status_command = "show interfaces status"
     vlan_command = "show vlan brief"
-    optional = ("show inventory", "show switch", "show power inline", "show cdp neighbors detail")
+    optional = ("show inventory", "show switch", "show power inline")
+    neighbor_commands = ("show cdp neighbors detail", "show lldp neighbors detail", "show lldp neighbors")
+    address_commands = ("show mac address-table", "show mac-address-table")
     capabilities = frozenset(Port("unused").config)
     interface_pattern = Device.__dataclass_fields__["interface_pattern"].default
     experimental = False

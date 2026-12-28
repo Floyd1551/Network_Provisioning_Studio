@@ -23,6 +23,8 @@ A live discovery capture is evidence of discovery only. Provisioning remains unv
 | Auto-connect: login form, enable, remembered login on the second plug | Not tested |
 | Auto-connect: plugged in while the switch boots | Not tested |
 | Auto-connect: cable pulled mid-session, then moved to another device | Not tested |
+| Front panel matches the physical switch, including stack members and uplinks | Not tested |
+| Neighbors and learned addresses match the devices plugged in | Not tested |
 | SSH discovery with verified host key | Not tested |
 | Port/VLAN discovery matches physical inventory | Not tested |
 | Access-port scenario on an unused lab port | Not tested |

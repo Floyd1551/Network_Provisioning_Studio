@@ -71,6 +71,7 @@ class VendorDemoTransport:
         if command == self.driver.running_command or command == "run " + self.driver.running_command: return self.running
         if command == self.driver.vlan_command: return self.vlan_output()
         if command == self.driver.status_command: return self.status_output()
+        if command in self.driver.neighbor_commands + self.driver.address_commands: return self.outputs.get(command, "% Invalid command (optional, simulated)")
         if command in self.driver.optional: return "% Invalid command (optional, simulated)"
         if command == "show interface switchport": return self.outputs[command]
         if self.driver.id == "juniper_junos": return self.junos_command(command)

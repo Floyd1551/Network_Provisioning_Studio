@@ -1,5 +1,6 @@
 """Independent IOS-shaped fixtures, separate from the simulated command generator."""
 import unittest
+from switch_configurator.connected import attach, read_links
 from switch_configurator.driver import parse_device, commands
 from switch_configurator.model import ChangeSet
 
@@ -60,6 +61,7 @@ class IOSFixtureTests(unittest.TestCase):
         self.assertEqual(device.version, "15.2(7)E9")
         self.assertEqual(device.ports["GigabitEthernet1/0/2"].status, "disabled")
         self.assertEqual(device.ports["GigabitEthernet1/0/1"].watts, "6.3")
+        attach(device, read_links(device, [OUTPUTS["show cdp neighbors detail"]], []))
         self.assertEqual(device.ports["TenGigabitEthernet1/0/1"].neighbor, "CORE-01")
         self.assertTrue(device.warnings)
 

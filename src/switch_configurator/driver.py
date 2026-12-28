@@ -90,12 +90,6 @@ def parse_device(outputs):
         if match and interface_name(match[1]) in ports:
             port = ports[interface_name(match[1])]
             port.poe, port.watts = match[3], match[4]
-    neighbor = None
-    for line in outputs.get("show cdp neighbors detail", "").splitlines():
-        if line.startswith("Device ID:"): neighbor = line.split(":", 1)[1].strip()
-        match = re.search(r"Interface:\s*([^,]+)", line)
-        if match and interface_name(match[1].strip()) in ports:
-            ports[interface_name(match[1].strip())].neighbor = neighbor or "Unknown"
     warnings = [f"Optional discovery unavailable: {cmd}" for cmd, output in outputs.items() if ERROR.search(output)]
     return Device(host, model[1] if model else "Unknown model", release[1] if release else "Unknown version",
                   dict(sorted(ports.items(), key=lambda item: natural_key(item[0]))), vlans, running, outputs, warnings)

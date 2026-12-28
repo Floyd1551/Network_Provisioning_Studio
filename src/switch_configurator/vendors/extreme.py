@@ -28,7 +28,9 @@ class ExtremeEXOS(Driver):
     running_command = "show configuration"
     status_command = "show ports no-refresh"
     vlan_command = "show vlan"
-    optional = ("show switch", "show lldp neighbors")
+    optional = ("show switch",)
+    neighbor_commands = ("show lldp neighbors",)
+    address_commands = ("show fdb",)
     interface_pattern = r"\d+(?::\d+)?"
 
     def parse(self, outputs):

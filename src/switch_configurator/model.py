@@ -50,6 +50,21 @@ def vlan_set(value: str) -> set[int]:
 
 
 @dataclass
+class Neighbor:
+    name: str
+    port: str = ""
+    platform: str = ""
+    address: str = ""
+
+
+@dataclass
+class Address:
+    mac: str
+    vlan: str = ""
+    via: str = ""  # the port-channel it was learned on, if any
+
+
+@dataclass
 class Port:
     name: str
     config: dict = field(default_factory=lambda: dict(description="", enabled=True, mode="dynamic auto",
@@ -61,6 +76,8 @@ class Port:
     poe: str = "unknown"
     watts: str = "—"
     neighbor: str = "Not reported"
+    neighbors: list = field(default_factory=list)
+    addresses: list | None = None  # None until read
     manageable: bool = True
     metadata: dict = field(default_factory=dict)
 

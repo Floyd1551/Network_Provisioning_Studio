@@ -1,6 +1,8 @@
 import os
+import re
 import sys
 import time
+from itertools import groupby
 from types import SimpleNamespace
 from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSize, QRectF
@@ -10,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QListWidget, QListWidgetItem, QAbstractItemView, QDialog, QDialogButtonBox,
     QFormLayout, QCheckBox, QMessageBox, QInputDialog, QScrollArea, QGroupBox,
     QStyledItemDelegate, QStyle)
-from .model import ChangeSet, PROFILES
+from .model import ChangeSet, PROFILES, natural_key
 from .transport import DemoTransport, SerialTransport
 from .service import Service
 from .storage import Store
@@ -18,8 +20,11 @@ from .vendors import DRIVERS, get_driver
 from . import __version__
 from .activity import Activity, PortScan, Task
 from .autoconnect import AutoConnect
+from .connected import attach
 from .login_ui import LoginBroker
 from .logins import LoginBook
+from .panel import JACK, NAME, PortPanel
+from .panel_layout import layout as panel_layout, short
 
 STYLE = """
 QWidget { background:#101722; color:#dde6ef; font-family:'Segoe UI'; font-size:13px; }
@@ -58,6 +63,9 @@ QCheckBox::indicator:checked { background:#54d6ba; border-color:#54d6ba; }
 QCheckBox::indicator:disabled { border-color:#37485e; }
 QScrollBar:vertical { background:#121d2a; width:12px; }
 QScrollBar::handle:vertical { background:#34465e; min-height:25px; }
+QScrollBar:horizontal { background:#121d2a; height:12px; }
+QScrollBar::handle:horizontal { background:#34465e; min-width:25px; }
+QScrollBar::add-line, QScrollBar::sub-line { width:0; height:0; }
 """
 
 
@@ -237,6 +245,8 @@ def button(text, action, primary=False):
 
 
 class Window(QMainWindow):
+    device_read = Signal(object, object)
+
     def __init__(self, store, *, allow_simulation=False, auto_connect=False):
         super().__init__()
         self.store = store
@@ -250,6 +260,9 @@ class Window(QMainWindow):
         self.broker = LoginBroker(self, LoginBook(store))
         self.attempt = self.probe = self.polling = self.live_port = self.parked = self.identity = None
         self.link_check = None
+        self.reading = False
+        self.ready_text = ""
+        self.device_read.connect(self.first_view)
         self.last_activity = 0
         self.closing = False
         self.setWindowTitle(f"Network Provisioning Studio • {__version__}")
@@ -314,11 +327,11 @@ class Window(QMainWindow):
         work = QVBoxLayout(workspace)
         toolbar = QHBoxLayout()
         self.view = QComboBox()
-        self.view.addItems(["Physical ports", "Group by VLAN", "Group by link state"])
+        self.view.addItems(["Front panel", "Group by VLAN", "Group by link state"])
         self.view.currentIndexChanged.connect(self.render_ports)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter interface, description, VLAN or neighbor")
-        self.search.textChanged.connect(self.render_ports)
+        self.search.setPlaceholderText("Filter by port, description, VLAN, neighbor or MAC address")
+        self.search.textChanged.connect(lambda text: (self.render_ports(), text and self.ports.reveal_match()))
         toolbar.addWidget(self.view)
         toolbar.addWidget(self.search, 1)
         self.wizard_button = button("Provisioning wizard…", self.open_switch_wizard, True)
@@ -327,14 +340,7 @@ class Window(QMainWindow):
         self.chassis = label("FRONT PANEL  /  no device", "eyebrow")
         work.addWidget(self.chassis)
         splitter = QSplitter()
-        self.ports = QListWidget()
-        self.ports.setItemDelegate(PortDelegate(self.ports))
-        self.ports.setViewMode(QListWidget.ViewMode.IconMode)
-        self.ports.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.ports.setMovement(QListWidget.Movement.Static)
-        self.ports.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.ports.setSpacing(4)
-        self.ports.setWordWrap(True)
+        self.ports = PortPanel(PortDelegate(self))
         self.ports.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.ports.customContextMenuRequested.connect(self.port_menu)
         self.ports.itemSelectionChanged.connect(self.selection_changed)
@@ -350,10 +356,10 @@ class Window(QMainWindow):
         self.configure_button = button("Configure selection…", self.configure, True)
         details_layout.addWidget(self.configure_button)
         splitter.addWidget(detail_panel)
-        splitter.setSizes([970, 330])
+        splitter.setSizes([1010, 300])
         work.addWidget(splitter, 1)
-        work.addWidget(label("● Green: linked    ● Gray: disconnected    ● Amber: error    * Pending    |    Ctrl / Shift / drag to select", "muted"))
-        work.addWidget(label("Port layout is inferred from interface numbering; it is not a model-specific chassis drawing.", "muted"))
+        work.addWidget(label("Green: linked   |   Dark: no link   |   Crossed: disabled   |   Amber !: error   |   T: trunk   |   Blue dot: neighbor known   |   Yellow corner: staged   |   Ctrl, Shift or drag to select", "muted"))
+        work.addWidget(label("Port positions are inferred from interface names, not from a drawing of this model. One socket with two names appears twice.", "muted"))
         staged = QHBoxLayout()
         self.pending = QLabel("No staged changes")
         staged.addWidget(self.pending, 1)
@@ -490,7 +496,7 @@ class Window(QMainWindow):
         self.attempt = SimpleNamespace(port=port, transport=transport, automatic=automatic)
         self.service = Service(transport, self.store, driver_id=driver_id)
         self.session.setText("CONNECTING")
-        self.run(f"Connecting to {port}…", self.service.connect, self.discovered)
+        self.run_device(f"Connecting to {port}…", self.service.connect, self.discovered)
 
     def cancel_attempt(self):
         if self.attempt: self.connect_button.setEnabled(False); self.attempt.transport.cancel()
@@ -603,10 +609,40 @@ class Window(QMainWindow):
         worker.finished.connect(lambda: self.worker_finished(worker))
         worker.start()
 
+    def run_device(self, text, operation, callback):
+        """Show the device as soon as it is read, then add what is connected to it."""
+        service = self.service
+        def both():
+            result = operation()
+            self.device_read.emit(callback, result)
+            device = result[0] if isinstance(result, tuple) else result
+            return device, service.read_connected(device)
+        self.run(text, both, self.connected_read)
+
+    def first_view(self, callback, result):
+        self.reading = True
+        callback(result)
+        self.connection_activity.begin("Reading what is connected to each port. You can look around meanwhile…")
+
+    def connected_read(self, result):
+        device, found = result
+        self.reading = False
+        if device is not self.device or self.closing: return
+        if found.lost:
+            port = self.live_port
+            self.disconnected("The device stopped answering while its neighbors were being read.")
+            if port: self.auto.hold(port)
+            return
+        attach(device, found.links)
+        device.evidence |= found.outputs
+        self.show_device(device)
+        note = " Neighbors and addresses are incomplete: " + found.problem if found.problem else ""
+        self.connection_activity.end(self.ready_text + note)
+
     def worker_finished(self, worker):
         self.workers.remove(worker)
         worker.deleteLater()
-        self.busy = False
+        self.busy = self.reading = False
         self.connection_activity.end()
         self.update_controls()
         if self.closing: QTimer.singleShot(0, self.close)
@@ -665,7 +701,8 @@ class Window(QMainWindow):
         self.ignore_button.setText("Stop ignoring" if port and port.key in self.auto.ignored else "Ignore port")
         self.terminal_button.setEnabled(not self.busy and self.source.currentData() is not None)
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
-        for widget in (self.ports, self.view, self.search, self.vlan_button, self.wizard_button): widget.setEnabled(available)
+        for widget in (self.vlan_button, self.wizard_button): widget.setEnabled(available)
+        for widget in (self.ports, self.view, self.search): widget.setEnabled(available or (self.device is not None and self.reading))
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
         self.preview_button.setEnabled(available and bool(self.changes.ports or self.changes.vlans))
         self.clear_button.setEnabled(not self.busy and bool(self.changes.ports or self.changes.vlans))
@@ -715,7 +752,7 @@ class Window(QMainWindow):
             self.begin_attempt(port, transport, driver_id, False)
             return
         self.service = Service(transport, self.store, driver_id=driver_id)
-        self.run("Connecting and discovering device…", self.service.connect, self.discovered)
+        self.run_device("Connecting and discovering device…", self.service.connect, self.discovered)
 
     def selected_baud(self):
         return None if self.baud.currentText() == "Auto" else int(self.baud.currentText())
@@ -757,17 +794,24 @@ class Window(QMainWindow):
             note = self.restore_parked()
             problem = self.broker.connected(device.hostname)
             if problem: note += " " + problem
-        self.connection_activity.end("Ready — " + device.hostname + ". Discovery completed; select ports to configure." + note)
+        self.ready_text = "Ready — " + device.hostname + ". Discovery completed; select ports to configure." + note
+        self.connection_activity.end(self.ready_text)
         self.session.setText("SIMULATED SESSION" if self.service.transport.simulated else "LIVE SESSION")
         up = sum(port.status == "connected" for port in device.ports.values())
         self.metrics.setText(f"{device.hostname}   /   {device.model}   /   {device.version}    •    {up}/{len(device.ports)} linked    •    {len(device.vlans)} VLANs")
-        self.chassis.setText(f"{device.platform}  /  DISCOVERED PHYSICAL INTERFACES")
-        self.inventory.setPlainText("\n\n".join(f"> {cmd}\n{output}" for cmd, output in device.evidence.items()))
         self.status.setText("State refreshed. " + ("; ".join(device.warnings) if device.warnings else "Select ports to begin."))
+        self.show_device(device)
+
+    def show_device(self, device):
+        known = {(n.name, n.port) for port in device.ports.values() for n in port.neighbors}
+        macs = {a.mac for port in device.ports.values() for a in port.addresses or ()}
+        read = any(port.addresses is not None or port.neighbors for port in device.ports.values())
+        self.chassis.setText(f"SWITCH PORTS  /  {device.model}  /  {device.platform}" + (f"  /  {len(known)} NEIGHBORS, {len(macs)} LEARNED ADDRESSES" if read else ""))
+        self.inventory.setPlainText("\n\n".join(f"> {cmd}\n{output}" for cmd, output in device.evidence.items()))
         self.render_ports()
 
     def refresh(self):
-        if self.service: self.run("Reading device state…", self.service.discover, self.discovered)
+        if self.service: self.run_device("Reading device state…", self.service.discover, self.discovered)
 
     def load_saved_connection(self, profile, credentials):
         if self.busy or self.provisioning.busy or self.firewall_api.busy:
@@ -816,7 +860,7 @@ class Window(QMainWindow):
         service, discovered, router = choices[choice]
         from .qualification import capture
         def operation():
-            snapshot = service.discover()
+            snapshot = service.discover() if router else service.discover_all()
             return snapshot, capture(self.store, snapshot, service.transport.simulated)
         def finished(result):
             snapshot, path = result
@@ -829,32 +873,63 @@ class Window(QMainWindow):
         selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.ports.selectedItems()}
         self.ports.clear()
         if not self.device: return
+        view = self.view.currentIndex()
         values = list(self.device.ports.values())
-        if self.view.currentIndex() == 1: values.sort(key=lambda port: (port.vlan, port.name))
-        elif self.view.currentIndex() == 2: values.sort(key=lambda port: (port.status, port.name))
-        needle = self.search.text().lower()
+        members = panel_layout([port.name for port in values], self.device.driver_id)
+        cells = {cell.name: (cell, group) for member in members for group in member.groups for cell in group.cells}
+        group_name = (lambda port: "Trunks" if port.vlan == "trunk" else f"VLAN {port.vlan}") if view == 1 else (lambda port: port.status.capitalize())
+        if view: values = [port for port in values if self.port_matches(port)]
+        if view: values.sort(key=lambda port: (natural_key(group_name(port)), natural_key(port.name)))
         for port in values:
-            if needle and needle not in f"{port.name} {port.config['description']} {port.vlan} {port.neighbor}".lower(): continue
-            short = port.name.replace("GigabitEthernet", "Gi").replace("TenGi", "Te").replace("FastEthernet", "Fa")
             pending = " *" if port.name in self.changes.ports else ""
             mode = "TRUNK" if port.vlan == "trunk" else f"VLAN {port.vlan}"
-            text = f"{short}{pending}\n● {port.status}\n{mode}\n{port.config['description'][:19]}"
-            item = QListWidgetItem(text)
-            item.setData(Qt.ItemDataRole.UserRole, port.name)
-            item.setSizeHint(QSize(148, 90))
+            detail = port.config["description"] or ", ".join(n.name for n in port.neighbors)
+            item = QListWidgetItem(f"{short(port.name)}{pending}\n● {port.status}\n{mode}\n{detail[:19]}")
+            item.setData(NAME, port.name)
+            cell, group = cells[port.name]
+            vlan = {"trunk": "T", "routed": "R"}.get(port.vlan, port.vlan if port.vlan.isdigit() else "")
+            item.setData(JACK, dict(label=cell.label, vlan=vlan, status=port.status, uplink=group.uplink, bottom=cell.row == 1,
+                                    pending=bool(pending), neighbor=bool(port.neighbors)))
             item.setForeground(QColor("#ffbc75" if port.status == "err-disabled" else "#63dfbd" if port.status == "connected" else "#9bacc0"))
-            item.setToolTip(f"{port.name}\n{port.speed} • PoE {port.poe} / {port.watts} W\n{port.neighbor}" + ("\nRead-only: routed, channel-group, or template port" if not port.manageable else ""))
+            learned = f"\n{len({a.mac for a in port.addresses})} learned addresses" if port.addresses else ""
+            item.setToolTip(f"{port.name}{' • ' + port.config['description'] if port.config['description'] else ''}\n{port.status} • {mode} • {port.speed} • PoE {port.poe} / {port.watts} W\nNeighbor: {port.neighbor}{learned}"
+                            + ("\nStaged changes" if pending else "") + ("\nRead-only: routed, channel-group, or template port" if not port.manageable else ""))
+            if not view and not self.port_matches(port): item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.ports.addItem(item)
-            item.setSelected(port.name in selected)
+            item.setSelected(port.name in selected and bool(item.flags()))
+        if view: self.ports.show_cards([(name, len(list(ports))) for name, ports in groupby(values, key=group_name)])
+        else: self.ports.show_panel(members)
         self.pending.setText(f"{len(self.changes.ports)} ports staged  •  {len(self.changes.vlans)} VLAN changes")
         self.selection_changed()
+
+    def port_matches(self, port):
+        needle = self.search.text().strip().lower()
+        if not needle: return True
+        words = [port.name, short(port.name), port.config["description"], port.vlan, port.status]
+        for n in port.neighbors: words += [n.name, n.port, n.platform, n.address]
+        if any(needle in word.lower() for word in words if word): return True
+        digits = re.sub(r"[.:-]", "", needle)
+        return len(digits) >= 4 and bool(re.fullmatch(r"[0-9a-f]+", digits)) and any(digits in re.sub(r"[.:-]", "", a.mac) for a in port.addresses or ())
+
+    def connected_lines(self, port):
+        """Describe what is plugged in, for the inspector."""
+        lines = ["CONNECTED"]
+        for n in port.neighbors:
+            lines.append(n.name)
+            lines += [f"  {title}: {value}" for title, value in (("Its port", n.port), ("Type", n.platform), ("Address", n.address)) if value]
+        if not port.neighbors: lines.append(f"Neighbor: {port.neighbor}")
+        if port.addresses is None: return lines + ["Learned addresses: not read"]
+        lines.append(f"Learned addresses: {len({a.mac for a in port.addresses}) or 'none'}")
+        lines += [f"  {a.mac}  VLAN {a.vlan or '?'}" + (f"  via {a.via}" if a.via else "") for a in port.addresses[:24]]
+        if len(port.addresses) > 24: lines.append(f"  … and {len(port.addresses) - 24} more. All are listed under Inventory / discovery.")
+        return lines
 
     def selection_changed(self):
         items = self.ports.selectedItems()
         if self.device and items:
             port = self.device.ports[items[0].data(Qt.ItemDataRole.UserRole)]
             lines = [f"{len(items)} port(s) selected", "", port.name, f"Link: {port.status}", f"Speed: {port.speed}",
-                     f"PoE: {port.poe} / {port.watts} W", f"Neighbor: {port.neighbor}", "", "CONFIGURATION"]
+                     f"PoE: {port.poe} / {port.watts} W", ""] + self.connected_lines(port) + ["", "CONFIGURATION"]
             lines.extend(f"{key}: {value}" for key, value in port.config.items())
             if port.name in self.changes.ports:
                 lines += ["", "PENDING"] + [f"{key} → {value}" for key, value in self.changes.ports[port.name].items()]
@@ -954,7 +1029,7 @@ class Window(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.run("Applying commands and verifying resulting state…", lambda: self.service.apply(preview), self.applied)
+            self.run_device("Applying commands and verifying resulting state…", lambda: self.service.apply(preview), self.applied)
 
     def applied(self, result):
         device, path, warnings = result
@@ -984,6 +1059,9 @@ class Window(QMainWindow):
         self.poll_timer.stop(); self.link_timer.stop()
         if self.busy and self.attempt:
             self.closing = True; self.cancel_attempt(); event.ignore()
+            return
+        if self.busy and self.reading and hasattr(self.service.transport, "cancel"):
+            self.closing = True; self.service.transport.cancel(); event.ignore()
             return
         self.stop_probe()
         if self.busy or self.provisioning.busy or self.firewall_api.busy:

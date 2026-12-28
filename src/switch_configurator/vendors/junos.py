@@ -12,7 +12,9 @@ class JunosELS(Driver):
     running_command = "show configuration | display set | no-more"
     status_command = "show interfaces terse | no-more"
     vlan_command = "show vlans | no-more"
-    optional = ("show chassis hardware | no-more", "show lldp neighbors | no-more")
+    optional = ("show chassis hardware | no-more",)
+    neighbor_commands = ("show lldp neighbors | no-more",)
+    address_commands = ("show ethernet-switching table | no-more",)
     interface_pattern = r"(?:ge|xe|et)-\d+/\d+/\d+(?::\d+)?"
     persistence = "Junos commits the candidate configuration. Successful changes are persistent across reboots."
 

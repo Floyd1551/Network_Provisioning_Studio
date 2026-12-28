@@ -1,6 +1,7 @@
 import difflib
 import re
 from dataclasses import dataclass
+from .connected import ERROR, Links, attach, read_links
 from .vendors import get_driver, identify
 
 @dataclass
@@ -9,6 +10,15 @@ class Preview:
     changes: object
     commands: list[str]
     diff: str
+
+
+@dataclass
+class Connected:
+    """What is plugged in. Reading it never fails a session; lost means the console stopped answering."""
+    links: Links
+    outputs: dict
+    problem: str = ""
+    lost: bool = False
 
 
 class Service:
@@ -58,6 +68,31 @@ class Service:
         outputs = {cmd: self.execute(cmd) for cmd in self.driver.required}
         for cmd in self.driver.optional: outputs[cmd] = self.execute(cmd, required=False)
         return self.driver.parse(outputs)
+
+    def read_connected(self, device):
+        outputs, problem, lost, answers = {}, "", False, {"neighbor": [], "address": []}
+        try:
+            self.log("[stage] Reading neighbors…")
+            for cmd in self.driver.neighbor_commands:
+                outputs[cmd] = self.execute(cmd, required=False); answers["neighbor"].append(outputs[cmd])
+            self.log("[stage] Reading learned addresses…")
+            for cmd in self.driver.address_commands:
+                outputs[cmd] = self.execute(cmd, required=False)
+                if self.driver.is_error(outputs[cmd]) or ERROR.search(outputs[cmd]): continue
+                answers["address"].append(outputs[cmd]); break
+        except Exception as error:
+            problem = str(error)
+            lost = hasattr(self.transport, "alive") and not self.transport.alive()
+        links = read_links(device, answers["neighbor"], answers["address"])
+        return Connected(links, outputs, problem, lost)
+
+    def discover_all(self):
+        """Full discovery including what is connected, for evidence captures."""
+        device = self.discover()
+        found = self.read_connected(device)
+        if found.lost: raise RuntimeError("The device stopped answering: " + found.problem)
+        attach(device, found.links); device.evidence |= found.outputs
+        return device
 
     def preview(self, changes):
         import copy
