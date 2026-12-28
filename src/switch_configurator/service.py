@@ -58,7 +58,8 @@ class Service:
             self.log("Platform: " + self.driver.label)
             if self.driver.id == "juniper_junos" and hasattr(self.transport, "timeout"):
                 self.transport.timeout = max(self.transport.timeout, 90)
-            for command in self.driver.setup: self.execute(command)
+            # Libraries cover many models, and some lack a paging command. Output that still pages stops discovery.
+            for command in self.driver.setup: self.execute(command, required=not self.driver.prompt)
             return self.discover()
         except Exception:
             self.transport.close()

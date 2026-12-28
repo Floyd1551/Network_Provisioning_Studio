@@ -23,6 +23,29 @@ Start by copying `apc_rpdu.toml` (equipment) or `hpe_comware.toml` (a switch) an
 - Change commands are always shown for approval before they are sent. A library still decides what those commands are, so only use files you trust.
 - Do not use an action whose command asks a yes/no question. The app does not answer it, and the action will fail.
 
+**Switches that list ports under VLANs**
+
+Some brands write `vlan 10` and then `untagged 1-12`, instead of naming the VLAN on each port. Add a `[switch.members]` section for these; `hp_procurve.toml` is the example. Other useful `[switch]` entries:
+
+| Entry | Meaning |
+| --- | --- |
+| `unlisted = true` | Ports with default settings are missing from the configuration, so take the port list from the status table. |
+| `trunk_edits = false` | Show trunk ports but do not let them be edited. |
+| `default_mode` | The mode to assume when a port does not state one. `dynamic auto` means "not known"; the user must then choose. |
+| `address_row` | Pattern for one learned address. Needed where ports are plain numbers. |
+| `neighbor_table = "ruled"` | The neighbor table has a line of dashes marking its columns. |
+| `leave_access`, `leave_trunk` | Commands to send before a port changes mode. |
+
+**Current switch libraries**
+
+| Family | Port and access VLAN changes | Trunk changes |
+| --- | --- | --- |
+| HPE / H3C Comware 5 and 7 | Yes | Yes |
+| HP ProCurve / ArubaOS-Switch | Yes | Yes |
+| Huawei S-series, VRP 5 | Yes | Yes |
+| Ruckus / Brocade FastIron | Yes | View only: commands changed in 08.0.80 |
+| Cisco Small Business (300, 350, 500, 550, CBS) | Yes | View only: defaults and commands differ by model |
+
 **Current equipment libraries**
 
 | Family | Shows | Changes |

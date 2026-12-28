@@ -12,7 +12,7 @@ from switch_configurator.provisioning.drivers import DRIVERS
 from switch_configurator.provisioning.demo import Demo
 from switch_configurator.provisioning.service import ProvisioningService
 from switch_configurator.provisioning.scenarios import (ROUTER_SCENARIOS, SWITCH_SCENARIOS,
-    compile_router, compile_switch, unavailable, merge_intents)
+    compile_router, compile_switch, unavailable, unavailable_switch, merge_intents)
 
 
 def router_values(snapshot):
@@ -49,6 +49,10 @@ class ScenarioTests(unittest.TestCase):
                     service = Service(demo, Store(directory), driver_id=platform)
                     device = service.connect()
                     name = list(device.ports)[1] if scenario.id == "uplink" else next(iter(device.ports))
+                    if not service.driver.trunk_edits and scenario.id == "uplink":
+                        self.assertTrue(unavailable_switch(scenario, device))
+                        with self.assertRaisesRegex(ValueError, "only be viewed"): compile_switch(scenario.id, dict(ports=[name]), device)
+                        continue
                     values = dict(ports=[name], vlan="40", vlan_name="NEW", description="Wizard port", enable=False, native="1", allowed="20")
                     changes, commands, notes = compile_switch(scenario.id, values, device)
                     self.assertTrue(commands)

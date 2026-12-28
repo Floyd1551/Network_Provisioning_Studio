@@ -32,6 +32,6 @@ A live discovery capture is evidence of discovery only. Provisioning remains unv
 | Configuration readback and independent traffic observation | Not tested |
 | Startup configuration persistence | Not tested; saving remains manual |
 
-Comware switches, AireOS wireless controllers and APC rack PDUs: nothing has been tested on hardware. Try reading first, then one change on an unused port, a test network or an empty outlet.
+Comware, ProCurve, Huawei, FastIron and Cisco Small Business switches, AireOS wireless controllers and APC rack PDUs: nothing has been tested on hardware. Try reading first, then one change on an unused port, a test network or an empty outlet.
 
 Record deployment history paths and independent observations per scenario. A successful app readback confirms modeled configuration fields, not end-to-end traffic behavior. Phase 5 recovery work remains deferred.

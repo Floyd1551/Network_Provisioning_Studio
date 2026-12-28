@@ -21,6 +21,8 @@ class Detected:
 
 
 def clean(text):
+    # Huawei prints a space and steps back over it; ProCurve starts a new line with ESC E.
+    text = re.sub(r" \x1b\[1D", "", text).replace("\x1bE", "\n")
     return re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[=>78])", "", text).replace("\r", "").replace("\x07", "")
 
 
@@ -58,5 +60,8 @@ def detect_baud(serial, preferred=None, progress=lambda text: None, cancelled=la
         if len(data) > 16: continue  # Something is talking at another speed; do not type into it.
         serial.write(WAKE)
         data = collect(serial, reply, cancelled)
+        if not data and not cancelled():  # Consoles that sense the speed themselves can swallow the first Enter.
+            serial.write(b"\r")
+            data = collect(serial, reply / 2, cancelled)
         if readable(data): return Detected(baud, data, True)
     return None

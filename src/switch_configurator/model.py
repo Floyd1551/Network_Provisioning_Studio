@@ -98,6 +98,7 @@ class Device:
     interface_pattern: str = r"(?:GigabitEthernet|TenGigabitEthernet|FastEthernet|TwoGigabitEthernet|FortyGigabitEthernet|HundredGigE)\d+(?:/\d+){1,2}"
     persistence: str = "Changes affect running-config only; startup-config is not saved."
     aliases: dict = field(default_factory=dict)  # short port-type names used in tables, in lower case
+    links: dict = field(default_factory=dict)  # how to read this family's neighbor and address tables
 
 
 @dataclass

@@ -32,7 +32,9 @@ class Login:
     secret: str = ""
 
 
-HASH = r"([\w.-]+)#"
+# Factory names such as "ProCurve Switch 2910al-24G" and "ICX7150-48P Router" contain spaces.
+NAME = r"[\w.-]+|(?:HP|HPE|ProCurve|Aruba)(?: [\w.+-]+)+|[\w.-]+ (?:Switch|Router)"
+HASH = rf"({NAME})#"
 JUNOS = r"([\w.-]+@[\w.-]+)>"
 ANGLE = r"<([\w.-]+)>"
 PAREN = r"\(([^()\n]+)\) >"
@@ -49,8 +51,8 @@ def console_state(output):
     for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH), ("angle", ANGLE), ("paren", PAREN), ("apc", APC)):
         match = re.fullmatch(pattern, line)
         if match and not (style == "hash" and set(match[1]) <= set("-_.")): return style, match[1]
-    if re.fullmatch(r"\S+\((?:config|conf)[^)\n]*\)#|[\w.-]+@[\w.-]+#", line): return "config", ""
-    match = re.fullmatch(r"([\w.-]+)>", line)
+    if re.fullmatch(r"\S.*?\((?:config|conf|vlan|eth)[^)\n]*\)#|[\w.-]+@[\w.-]+#", line): return "config", ""
+    match = re.fullmatch(rf"({NAME})>", line)
     if match: return "user", match[1]
     if re.search(r"password(?: for [^\n:]*)?\s*:$", line, re.I): return "password", ""
     match = re.search(r"(?:([\w.-]+) )?\b(?:user ?name|login|user)\s*:$", line, re.I)
@@ -134,7 +136,7 @@ class SerialTransport:
             if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
             chunk = self.serial.read(max(1, self.serial.in_waiting))
             if chunk:
-                output += clean(chunk.decode("utf-8", errors="replace"))
+                output = clean(output + chunk.decode("utf-8", errors="replace"))
                 last = time.monotonic()
                 if len(output) > 8_000_000: raise RuntimeError("Console response exceeds 8 MB.")
             else:
@@ -235,10 +237,10 @@ class SerialTransport:
             elif self.prompt_style == "angle": pattern = rf"(?:<{host}>|\[[~*]?{host}(?:-[^\]\n]+)?\])"
             elif self.prompt_style == "paren": pattern = rf"\({host}\) >"
             elif self.prompt_style == "apc": pattern = host + ">"
-            else: pattern = host + r"(?:\((?:config|conf)[^)\n]*\))?#"
+            else: pattern = host + r"(?:\((?:config|conf|vlan|eth)[^)\n]*\))?#"
             if re.search(r"(?:^|\n)" + pattern + r"[ \t]*$", output):
                 return output
-            pager = r"--\s*[Mm][Oo][Rr][Ee]\s*--|---\(more[^)]*\)---|Press <SPACE> to continue"
+            pager = r"--\s*[Mm][Oo][Rr][Ee]\s*--|---\(more[^)]*\)---|Press <SPACE> to continue|More: <space>,[^\n]*?<return>"
             if re.search(pager, output):
                 if not self.allow_paging: raise RuntimeError("Paging detected; response is incomplete. Reconnect after disabling paging.")
                 output = re.sub(pager, "", output)
@@ -263,6 +265,7 @@ class SerialTransport:
             self.serial.reset_input_buffer()
             self.serial.write(command.encode("ascii") + b"\r")
             output = self._read_prompt()
+        output = re.sub(r"(?i), next page: Space, next line: [^,\n]*, quit: Control-C", "", output)
         lines = output.splitlines()
         if lines and lines[0].strip() == command: lines.pop(0)
         if lines and lines[-1].strip().endswith(("#", ">", "]")): lines.pop()

@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWizard, QWizardPage, QVBoxLayout, QFormLayout, QLabel,
     QComboBox, QLineEdit, QCheckBox, QListWidget, QListWidgetItem, QPlainTextEdit,
     QTabWidget, QScrollArea, QWidget)
-from .scenarios import (ROUTER_SCENARIOS, SWITCH_SCENARIOS, unavailable,
+from .scenarios import (ROUTER_SCENARIOS, SWITCH_SCENARIOS, unavailable, unavailable_switch,
                         compile_router, compile_switch)
 from .drivers import DRIVERS
 
@@ -29,7 +29,7 @@ class ScenarioPage(QWizardPage):
         self.scenarios = {s.id: s for s in scenarios}
         self.reasons = {}
         for s in scenarios:
-            reason = unavailable(s, owner.snapshot) if owner.kind == "router" else ""
+            reason = (unavailable if owner.kind == "router" else unavailable_switch)(s, owner.snapshot)
             self.reasons[s.id] = reason
             self.choice.addItem(s.title + (" — unavailable" if reason else ""), s.id)
             item = self.choice.model().item(self.choice.count() - 1)

@@ -3,11 +3,11 @@ from dataclasses import dataclass
 import re
 from .model import Neighbor, Address
 
-MAC = re.compile(r"(?<![\w.:-])(?:[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}|[0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{4}){2}|[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})(?![\w.:-])")
+MAC = re.compile(r"(?<![\w.:-])(?:[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}|[0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{4}){2}|[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6}|[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})(?![\w.:-])")
 ERROR = re.compile(r"(?im)^\s*(?:%(?![A-Z0-9_]+-\d-)|error\b|invalid|unknown command|syntax error|unrecognized|.*\b(?:cdp|lldp) is (?:not enabled|disabled))")
 FIELDS = {"device id": "name", "system name": "name", "chassis id": "chassis", "port id": "port", "platform": "platform",
           "system description": "platform", "ip address": "address", "ip": "address", "ipv4 address": "address",
-          "management address": "address", "local intf": "local", "local port id": "local"}
+          "management address": "address", "management address value": "address", "local intf": "local", "local port id": "local", "local port": "local"}
 EMPTY = {"", "-", "--", "n/a", "null", "not advertised", "- not advertised", "not received"}
 
 
@@ -20,7 +20,7 @@ class Links:
 class Lookup:
     """Match the many spellings of a port name (Gi1/0/1, Eth1/1, ge-0/0/0.0, Po1) to discovered ports."""
     def __init__(self, device):
-        self.index, self.channels, self.aliases = {}, {}, device.aliases
+        self.index, self.channels, self.aliases, self.links = {}, {}, device.aliases, device.links
         for name in device.ports:
             prefix, number = self.split(name)
             self.index.setdefault(number, []).append((prefix, name))
@@ -49,6 +49,8 @@ class Lookup:
         value = value.strip(",;")
         port = self.port(value)
         if port: return [port], ""
+        named = self.links.get("channels", {}).get(value.lower())
+        if named: return named, value
         match = re.fullmatch(r"(?:po|port-channel|lag|bagg|bridge-aggregation)(\d+)", value, re.I)
         return (self.channels.get(match[1], []), value) if match else ([], "")
 
@@ -66,19 +68,21 @@ def detail_records(text, lookup):
         if record: records.append(record)
         record = {"local": port} if port else {}
     for raw in text.splitlines():
-        line = re.sub(r"^\s*-\s+", "", raw).strip()
+        line = re.sub(r"^\s*[-+]\s+", "", raw).strip()
         if re.fullmatch(r"-{8,}", line): start(); pending = None; continue
-        heading = re.match(r"Interface (\S+) detected|LLDP neighbor-information of port \d+\[([^\]]+)\]", line)
+        heading = re.match(r"Interface (\S+) detected|LLDP neighbor-information of port \d+\[([^\]]+)\]|(\S+) has \d+ neighbors?(?:\(s\))?:?$", line)
         if heading or (line.endswith(":") and lookup.port(line[:-1])):
-            local = lookup.port((heading[1] or heading[2]) if heading else line[:-1]) or ""; start(local); continue
+            local = lookup.port((heading[1] or heading[2] or heading[3]) if heading else line[:-1]) or ""; start(local); continue
         if local and re.match(r"Neighbor (?:index )?\S+", line): start(local); continue
         match = re.match(r"Interface:\s*([^,]+),\s*Port ID \(outgoing port\):\s*(.*)", line)
         if match:
             record["local"], record["port"] = lookup.port(match[1]) or "?", match[2].strip(); continue
         if pending and line and ":" not in line: record.setdefault(pending, line[:80]); pending = None; continue
         key, colon, value = line.partition(":")
-        name = FIELDS.get(key.strip().lower()) if colon else None
+        key = re.sub(r"\s*\([^()]*\)$", "", key.strip())
+        name = FIELDS.get(key.lower()) if colon else None
         if not name: continue
+        if key.lower() == "local port": local = lookup.port(value) or "?"; start(local); continue
         if key.strip().lower() == "device id" or (name == "chassis" and "chassis" in record): start(local)
         value = value_of(value)
         if name == "platform": value = value.split(",  Capabilities")[0].split(", Capabilities")[0][:80]
@@ -86,6 +90,27 @@ def detail_records(text, lookup):
         pending = name if name == "platform" and not value else None
         if value: record.setdefault(name, value)
     start()
+    return records
+
+
+HEADINGS = {"port": "local", "localport": "local", "deviceid": "chassis", "chassisid": "chassis", "portid": "port", "systemname": "name", "sysname": "name"}
+
+
+def ruled_records(text, lookup):
+    """Tables whose columns are marked by a line of dashes, with long values wrapped onto the next line."""
+    records, columns, before = [], None, ""
+    for line in text.splitlines():
+        if re.fullmatch(r"[-+|\s]+", line) and len(re.findall(r"-{2,}", line)) >= 3:
+            spans = [m.span() for m in re.finditer(r"-+", line)]
+            columns = [(HEADINGS.get(re.sub(r"[\s|-]", "", before[a:b]).lower()), a, b) for a, b in spans]
+        elif columns:
+            cells = {name: line[a:b].strip() for name, a, b in columns if name}
+            port = lookup.port(cells.get("local", ""))
+            if port: records.append({k: value_of(v) for k, v in cells.items() if value_of(v)} | {"local": port})
+            elif records and not cells.get("local"):
+                for name, more in cells.items():
+                    if more: records[-1][name] = records[-1].get(name, "") + more
+        before = line
     return records
 
 
@@ -131,13 +156,22 @@ def merge(records):
 
 
 def neighbors(text, lookup):
+    if lookup.links.get("ruled"): return ruled_records(text, lookup)
     records = [r for r in detail_records(text, lookup) if r.get("local", "?") != "?" and len(r) > 1]
     return records or table_records(text, lookup)
 
 
 def addresses(text, lookup, vlans):
     result, numbers = {}, {name.lower(): str(number) for number, name in vlans.items()}
+    row = lookup.links.get("address_row")
     for line in text.splitlines():
+        # Where ports are plain numbers, only the column says which number is the VLAN.
+        fixed = re.match(row, line) if row else None
+        if fixed and not int(fixed["mac"][:2], 16) & 1:
+            ports, via = lookup.members(fixed["port"])
+            item = Address(fixed["mac"].lower(), fixed.groupdict().get("vlan") or "", via)
+            for port in ports: result.setdefault(port, {})[item.mac, item.vlan] = item
+        if row: continue
         match = MAC.search(line)
         if not match or int(match[0][:2], 16) & 1: continue  # group addresses are not devices
         before, after = line[:match.start()].split(), line[match.end():].split()

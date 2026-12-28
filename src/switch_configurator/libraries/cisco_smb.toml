@@ -1,0 +1,71 @@
+# Cisco Small Business / Cisco Business switches (SF/SG 300, 350, 500, 550, CBS). These do not run IOS.
+# Trunk ports are view-only: the default for allowed VLANs and the command that sets them differ between models.
+id = "cisco_smb"
+label = "Cisco Small Business"
+kind = "switch"
+prompt = "hash"
+identify = "show system"
+fingerprint = 'System Object ID:\s+1\.3\.6\.1\.4\.1\.9\.6\.1\.'
+model = '(?m)^System Description:\s+(\S.*?)\s*$'
+version = { command = "show version", pattern = '(?m)^\s*(?:SW version|Version:)\s+(\S+)' }
+setup = ["terminal datadump", "terminal width 0"]
+error = '(?m)^\s*%\s*(?![A-Z0-9_]+-[A-Z]-)\S'
+ssh = "cisco_s300"
+persistence = "Changes affect the running configuration only; use write memory on the device to keep them after a restart."
+
+[switch]
+running = "show running-config"
+status = "show interfaces status"
+neighbors = ["show lldp neighbors"]
+addresses = ["show mac address-table"]
+hostname = '(?m)^hostname "?([^"\s]+)"?'
+hostname_optional = true
+ports = '(?:fa|gi|te|tw|fi|hu|fo)\d+(?:/\d+){0,2}'
+unlisted = true
+trunk_edits = false
+default_mode = "dynamic auto"  # the unlisted default is trunk on older models and access on newer ones
+status_row = '^\s*(?P<port>[A-Za-z]+\d+(?:/\d+){0,2})\s+\S+\s+\S+\s+(?P<speed>\S+)\s+\S+\s+\S+\s+(?P<status>Up|Down|Suspended)\b'
+vlan_config = '(?i)(?:interface )?vlan (?P<id>\d+(?:[,-]\d+)*)(?: name "?(?P<name>.+?)"?)?'
+vlan_name = 'name "?(.+?)"?'
+group_name = "po{}"
+address_row = '^\s*(?P<vlan>\d+)\s+(?P<mac>[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+(?P<port>[A-Za-z]\S*)\s+dynamic'
+neighbor_table = "ruled"
+
+[switch.states]
+Up = "connected"
+Down = "notconnect"
+Suspended = "err-disabled"
+
+[switch.aliases]
+FastEthernet = "fa"
+GigabitEthernet = "gi"
+TenGigabitEthernet = "te"
+TwoPointFiveGigabitEthernet = "tw"
+FiveGigabitEthernet = "fi"
+HundredGigabitEthernet = "hu"
+FortyGigabitEthernet = "fo"
+
+[switch.read]
+description = 'description "?(.+?)"?'
+disabled = 'shutdown'
+access = 'switchport mode access'
+trunk = 'switchport mode trunk'
+access_vlan = 'switchport access vlan (\d+)'
+native_vlan = 'switchport trunk native vlan (\d+)'
+allow = '(?!)'
+disallow = '(?!)'
+group = 'channel-group (\d+) .*'
+readonly = ['no switchport', 'ip address .*', 'switchport mode (?!access|trunk).*', 'switchport general .*']
+
+[switch.write]
+begin = ["configure terminal"]
+end = ["end"]
+vlan = ["vlan database", "vlan {id}", "exit", "interface vlan {id}", "name {name}", "exit"]
+port = ["interface {port}"]
+leave_port = ["exit"]
+description = ['description "{value}"']
+no_description = ["no description"]
+enable = ["no shutdown"]
+disable = ["shutdown"]
+access = ["switchport mode access"]
+access_vlan = ["switchport access vlan {value}"]

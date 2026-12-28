@@ -131,4 +131,252 @@ class PowerDemo:
         return "E101: Command Not Found"
 
 
-DEMOS = {"hpe_comware": ComwareDemo, "cisco_aireos": WirelessDemo, "apc_rpdu": PowerDemo}
+class SwitchDemo:
+    """Shared state for the simulated switches below; each subclass speaks one brand's commands."""
+    simulated, prompt_style, errors = True, "hash", "Invalid input"
+    names = [str(n) for n in range(1, 29)]
+    uplinks = ("25", "26", "27", "28")
+
+    def __init__(self):
+        self.sent, self.context = [], None
+        self.vlans = {1: "DEFAULT_VLAN", 10: "STAFF", 20: "VOICE"}
+        self.ports = {n: dict(description="", shut=False, up=i in (0, 1, 24), untagged=1 if n in self.uplinks else 10, tagged={10, 20} if n in self.uplinks else set()) for i, n in enumerate(self.names)}
+        self.ports[self.names[0]]["description"] = "Desk 1"
+
+    def connect(self): pass
+    def close(self): pass
+
+    def command(self, command):
+        self.sent.append(command)
+        shown = self.show(command)
+        if shown is not None: return shown
+        if command in ("configure terminal", "system-view"): self.context = "config"; return ""
+        if self.context is None: return self.errors
+        if command in ("end", "return"): self.context = None; return ""
+        if command in ("exit", "quit"): self.context = None if self.context == "config" else "config"; return ""
+        return self.change(command) or ""
+
+    def members(self, vlan, kind): return [n for n, p in self.ports.items() if (p["untagged"] == vlan if kind == "untagged" else vlan in p["tagged"])]
+
+
+class ProCurveDemo(SwitchDemo):
+    host = "LAB-2530"
+
+    def running(self):
+        lines = ["Running configuration:", "", "; J9776A Configuration Editor; Created on release #YA.16.10.0014", "; Ver #14:41.6f.f8.1d.9b.3f.bf", f'hostname "{self.host}"', "trunk 27-28 trk1 lacp"]
+        for n, p in self.ports.items():
+            if p["description"] or p["shut"]: lines += [f"interface {n}"] + ([f'   name "{p["description"]}"'] if p["description"] else []) + (["   disable"] if p["shut"] else []) + ["   exit"]
+        for v, name in sorted(self.vlans.items()):
+            lines += [f"vlan {v}", f'   name "{name}"']
+            for kind in ("untagged", "tagged"):
+                names = [n for n in self.members(v, kind) if n not in ("27", "28")]
+                if names: lines.append(f"   {kind} " + compact(int(n) for n in names) + (",Trk1" if self.members(v, kind)[-1] == "28" else ""))
+            lines += ["   no ip address", "   exit"]
+        return "\n".join(lines)
+
+    def show(self, command):
+        if command == "show version": return "Image stamp:    /ws/swbuildm/YA_rel_code/build/lakes\n                Mar 10 2021 12:00:00\n                YA.16.10.0014\n                1125\nBoot Image:     Primary"
+        if command == "show running-config": return self.running()
+        if command in ("no page", "terminal width 511"): return ""
+        if command == "show interfaces brief":
+            return " Status and Counters - Port Status\n\n                          | Intrusion                           MDI  Flow Bcast\n  Port         Type       | Alert     Enabled Status Mode       Mode Ctrl Limit\n  ------------ ---------- + --------- ------- ------ ---------- ---- ---- -----\n" + "\n".join(
+                f"  {n + ('-Trk1' if n in ('27', '28') else ''):<12} 100/1000T  | No        {'No ' if p['shut'] else 'Yes'}     {'Up  ' if p['up'] and not p['shut'] else 'Down'}   1000FDx    Auto off  0" for n, p in self.ports.items())
+        if command == "show lldp info remote-device":
+            return " LLDP Remote Devices Information\n\n  LocalPort | ChassisId          PortId             PortDescr SysName\n  --------- + ------------------ ------------------ --------- ------------------\n  2         | bcf310-1f8b40      mgt0                         AP-LOBBY\n  25        | 3821c7-c1cd00      1                  1         DIST-01"
+        if command == "show mac-address": return " Status and Counters - Port Address Table\n\n  MAC Address       Port                            VLAN\n  ----------------- ------------------------------- ----\n  00aabb-000001     1                               10\n  00aabb-000002     25                              20\n  00aabb-000003     Trk1                            20"
+
+    def change(self, command):
+        if m := re.fullmatch(r"interface (\S+)", command):
+            if m[1] not in self.ports: return "Module not present for port or invalid port: " + m[1]
+            self.context = ("port", m[1]); return
+        if m := re.fullmatch(r"vlan (\d+)", command): self.vlans.setdefault(int(m[1]), "VLAN" + m[1]); self.context = ("vlan", int(m[1])); return
+        kind, item = self.context if isinstance(self.context, tuple) else ("", "")
+        if kind == "port":
+            p = self.ports[item]
+            if command in ("enable", "disable"): p["shut"] = command == "disable"
+            elif command == "no name": p["description"] = ""
+            elif m := re.fullmatch(r'name "(.*)"', command): p["description"] = m[1]
+            else: return "Invalid input: " + command
+            return
+        if kind == "vlan":
+            if m := re.fullmatch(r'name "(.*)"', command): self.vlans[item] = m[1]; return
+            m = re.fullmatch(r"(no )?(untagged|tagged) (\S+)", command)
+            if m and m[3] in self.ports:
+                p = self.ports[m[3]]
+                if m[1]: p["tagged"] = p["tagged"] - {item}
+                elif m[2] == "untagged": p["untagged"], p["tagged"] = item, p["tagged"] - {item}
+                else: p["tagged"] = p["tagged"] | {item}; p["untagged"] = None if p["untagged"] == item else p["untagged"]
+                return
+        return "Invalid input: " + command
+
+
+class FastIronDemo(SwitchDemo):
+    host, errors = "LAB-ICX", "Invalid input -> command\nType ? for a list"
+    names = [f"1/1/{n}" for n in range(1, 25)] + [f"1/2/{n}" for n in range(1, 5)]
+    uplinks = tuple(f"1/2/{n}" for n in range(1, 5))
+
+    def running(self):
+        lines = ["Current configuration:", "!", "ver 08.0.90dT213", "!", 'lag "core" dynamic id 1', " ports ethe 1/2/3 to 1/2/4", "!"]
+        for v, name in sorted(self.vlans.items()):
+            lines.append(f"vlan {v} name {name} by port")
+            for kind in ("tagged", "untagged"):
+                names = self.members(v, kind)
+                if names and (v != 1): lines.append(f" {kind} " + " ".join("ethe " + n for n in names) + " ")
+            lines.append("!")
+        lines.append("hostname " + self.host)
+        for n, p in self.ports.items():
+            if p["description"] or p["shut"]: lines += [f"interface ethernet {n}"] + ([" port-name " + p["description"]] if p["description"] else []) + ([" disable"] if p["shut"] else []) + ["!"]
+        return "\n".join(lines + ["end"])
+
+    def show(self, command):
+        if command == "show version": return "  Copyright (c) Ruckus Networks, Inc. All rights reserved.\n    UNIT 1: compiled on Feb 19 2019 at 13:48:49 labeled as SPS08090\n        SW: Version 08.0.90dT213\n  HW: Stackable ICX7150-24-POE"
+        if command == "show running-config": return self.running()
+        if command == "skip-page-display": return ""
+        if command == "show interfaces brief":
+            return "Port       Link    State   Dupl Speed Trunk Tag Pvid Pri MAC             Name\n" + "\n".join(
+                f"{n:<10} {'Disable None    None None ' if p['shut'] else 'Up      Forward Full 1G   ' if p['up'] else 'Down    None    None None '} None  {'Yes' if p['tagged'] else 'No '} {p['untagged']:<4} 0   d4c1.9e8f.1108  {p['description']}" for n, p in self.ports.items())
+        if command == "show lldp neighbors detail":
+            return 'Local port: 1/1/2\n  Neighbor: 0024.38a5.5f31, TTL 101 seconds\n    + Chassis ID (MAC address): 0024.38a5.5f00\n    + Port ID (MAC address): 0024.38a5.5f31\n    + System name         : "AP-LOBBY"\n    + Management address (IPv4): 10.0.0.9\n\nLocal port: 1/2/1\n  Neighbor: 001b.ed6b.3102, TTL 98 seconds\n    + Chassis ID (MAC address): 001b.ed6b.3100\n    + System name         : "DIST-01"'
+        if command == "show mac-address": return "Total active entries from all ports = 2\nMAC-Address     Port                 Type         VLAN\n00aa.bb00.0001  1/1/1                Dynamic      10\n00aa.bb00.0002  lg1                  Dynamic      20"
+
+    def change(self, command):
+        if m := re.fullmatch(r"interface ethernet (\S+)", command):
+            if m[1] not in self.ports: return "Error - invalid port"
+            self.context = ("port", m[1]); return
+        if m := re.fullmatch(r"vlan (\d+)(?: name (\S+) by port)?", command):
+            self.vlans[int(m[1])] = m[2] or self.vlans.get(int(m[1]), "[None]"); self.context = ("vlan", int(m[1])); return
+        kind, item = self.context if isinstance(self.context, tuple) else ("", "")
+        if kind == "port":
+            p = self.ports[item]
+            if command in ("enable", "disable"): p["shut"] = command == "disable"
+            elif command == "no port-name": p["description"] = ""
+            elif command.startswith("port-name "): p["description"] = command[10:]
+            else: return self.errors
+            return
+        m = re.fullmatch(r"(no )?untagged ethernet (\S+)", command)
+        if kind == "vlan" and m and m[2] in self.ports:
+            p = self.ports[m[2]]
+            if m[1]: p["untagged"] = 1; return
+            if p["untagged"] != 1: return f"Error - port ethe {m[2]} is not a member of the default vlan"
+            p["untagged"] = item; return
+        return self.errors
+
+
+class HuaweiDemo(SwitchDemo):
+    prompt_style, host, errors = "angle", "LAB-S5720", "Error: Unrecognized command found at '^' position."
+    names = [f"GigabitEthernet0/0/{n}" for n in range(1, 25)] + [f"XGigabitEthernet0/0/{n}" for n in range(1, 5)]
+    uplinks = tuple(f"XGigabitEthernet0/0/{n}" for n in range(1, 5))
+
+    def __init__(self):
+        super().__init__()
+        self.vlans[1] = ""
+        for n, p in self.ports.items(): p.update(type="trunk" if n in self.uplinks else "access", vlan=p.pop("untagged"), allowed={1} | p.pop("tagged"), pvid=1)
+        self.ports["GigabitEthernet0/0/24"].update(type="", vlan=1)
+
+    def running(self):
+        lines = ["!Software Version V200R019C00SPC500", "#", "sysname " + self.host, "#", "vlan batch " + " ".join(str(v) for v in sorted(self.vlans) if v != 1), "#"]
+        for v, name in sorted(self.vlans.items()):
+            if name: lines += [f"vlan {v}", " description " + name]
+        lines.append("#")
+        for n, p in self.ports.items():
+            lines.append("interface " + n)
+            if p["description"]: lines.append(" description " + p["description"])
+            if p["shut"]: lines.append(" shutdown")
+            if p["type"]: lines.append(" port link-type " + p["type"])
+            if p["type"] == "access" and p["vlan"] != 1: lines.append(f" port default vlan {p['vlan']}")
+            if p["type"] == "trunk":
+                if p["pvid"] != 1: lines.append(f" port trunk pvid vlan {p['pvid']}")
+                if 1 not in p["allowed"]: lines.append(" undo port trunk allow-pass vlan 1")
+                lines += [" port trunk allow-pass vlan " + w for w in vlan_words(compact(p["allowed"] - {1}))]
+            if n == "XGigabitEthernet0/0/4": lines.append(" eth-trunk 1")
+            lines.append("#")
+        return "\n".join(lines + ["return"])
+
+    def show(self, command):
+        if command == "display version": return "Huawei Versatile Routing Platform Software\nVRP (R) software, Version 5.170 (S5720 V200R019C00SPC500)\nCopyright (C) 2000-2020 HUAWEI TECH Co., Ltd.\nHUAWEI S5720-28X-LI-AC Routing Switch uptime is 1 week, 2 days, 3 hours, 4 minutes"
+        if command == "display current-configuration": return self.running()
+        if command == "screen-length 0 temporary": return "Info: The configuration takes effect on the current user terminal interface only."
+        if command == "display interface brief":
+            return "PHY: Physical\n*down: administratively down\nInterface                   PHY   Protocol  InUti OutUti   inErrors  outErrors\n" + "\n".join(
+                f"{n:<27} {'*down' if p['shut'] else 'up' if p['up'] else 'down':<5} {'up' if p['up'] else 'down':<9}    0%     0%          0          0" for n, p in self.ports.items()) + "\nVlanif1                     up    up           --     --          0          0"
+        if command == "display lldp neighbor": return "GigabitEthernet0/0/1 has 0 neighbors\n\nGigabitEthernet0/0/2 has 1 neighbors:\n\nNeighbor index : 1\nChassis type :macAddress\nChassis ID :f55f-c2c5-e180\nPort ID type :interfaceName\nPort ID :Gi1/0/1\nSystem name :AP-LOBBY\nSystem description :Wireless access point\nManagement address : 10.0.0.9"
+        if command == "display mac-address": return "MAC Address    VLAN/VSI/BD                       Learned-From        Type\n-------------------------------------------------------------------------------\n00aa-bb00-0001 10/-/-                            GE0/0/1             dynamic"
+
+    def change(self, command):
+        if m := re.fullmatch(r"interface (\S+)", command):
+            if m[1] not in self.ports: return "Error: Wrong parameter found at '^' position."
+            self.context = ("port", m[1]); return
+        if m := re.fullmatch(r"vlan (\d+)", command): self.vlans.setdefault(int(m[1]), ""); self.context = ("vlan", int(m[1])); return
+        kind, item = self.context if isinstance(self.context, tuple) else ("", "")
+        if kind == "vlan" and command.startswith("description "): self.vlans[item] = command[12:]; return
+        if kind != "port": return self.errors
+        p = self.ports[item]
+        if command in ("shutdown", "undo shutdown"): p["shut"] = command == "shutdown"
+        elif command == "undo description": p["description"] = ""
+        elif command.startswith("description "): p["description"] = command[12:]
+        elif m := re.fullmatch(r"port link-type (access|trunk)", command):
+            if m[1] != p["type"] and (p["vlan"], p["pvid"], p["allowed"]) != (1, 1, {1}): return "Error: Please renew the default configurations."
+            p["type"] = m[1]
+        elif p["type"] == "access" and command == "undo port default vlan": p["vlan"] = 1
+        elif p["type"] == "access" and (m := re.fullmatch(r"port default vlan (\d+)", command)): p["vlan"] = int(m[1])
+        elif p["type"] == "trunk" and command == "undo port trunk pvid vlan": p["pvid"] = 1
+        elif p["type"] == "trunk" and (m := re.fullmatch(r"port trunk pvid vlan (\d+)", command)): p["pvid"] = int(m[1])
+        elif p["type"] == "trunk" and (m := re.fullmatch(r"undo port trunk allow-pass vlan (.+)", command)): p["allowed"] = p["allowed"] - spread(m[1])
+        elif p["type"] == "trunk" and (m := re.fullmatch(r"port trunk allow-pass vlan (.+)", command)): p["allowed"] = p["allowed"] | spread(m[1])
+        else: return self.errors
+
+
+class SmallBusinessDemo(SwitchDemo):
+    host, errors = "LAB-SG350", "% Unrecognized command"
+    names = [f"gi{n}" for n in range(1, 29)]
+    uplinks = ("gi25", "gi26", "gi27", "gi28")
+
+    def __init__(self):
+        super().__init__()
+        self.vlans[1] = ""
+        for n, p in self.ports.items(): p["mode"] = "trunk" if n in self.uplinks else "access"
+        self.ports["gi24"].update(mode="", untagged=1)
+
+    def running(self):
+        lines = ["config-file-header", self.host, "v2.5.0.83 / RTESLA2.5_930_181_045", "CLI v1.0", "!", "vlan database", "vlan " + ",".join(str(v) for v in sorted(self.vlans) if v != 1), "exit", "hostname " + self.host, "!"]
+        for v, name in sorted(self.vlans.items()):
+            if name: lines += [f"interface vlan {v}", " name " + name, "!"]
+        for n, p in self.ports.items():
+            body = ([f' description "{p["description"]}"'] if p["description"] else []) + ([" shutdown"] if p["shut"] else []) + ([" switchport mode " + p["mode"]] if p["mode"] else [])
+            if p["mode"] == "access" and p["untagged"] != 1: body.append(f" switchport access vlan {p['untagged']}")
+            if n == "gi28": body.append(" channel-group 1 mode auto")
+            if body: lines += ["interface GigabitEthernet" + n[2:]] + body + ["!"]
+        return "\n".join(lines + ["exit"])
+
+    def show(self, command):
+        if command == "show system": return f"System Description:                       SG350-28 28-Port Gigabit Managed Switch\nSystem Up Time (days,hour:min:sec):       70,03:16:47\nSystem Name:                              {self.host}\nSystem Object ID:                         1.3.6.1.4.1.9.6.1.95.28.5"
+        if command == "show version": return "Active-image: flash://system/images/image1.bin\n  Version: 2.5.0.83\nInactive-image: flash://system/images/_image1.bin\n  Version: 2.4.0.94"
+        if command == "show running-config": return self.running()
+        if command in ("terminal datadump", "terminal width 0"): return ""
+        if command == "show interfaces status":
+            return "                                             Flow Link          Back   Mdix\nPort     Type         Duplex  Speed Neg      ctrl State       Pressure Mode\n-------- ------------ ------  ----- -------- ---- ----------- -------- -------\n" + "\n".join(
+                f"{n:<8} 1G-Copper    Full    1000  Enabled  Off  Up          Disabled Off" if p["up"] and not p["shut"] else f"{n:<8} 1G-Copper      --      --     --     --  Down           --     --" for n, p in self.ports.items())
+        if command == "show lldp neighbors": return "System capability legend:\nB - Bridge; R - Router\n\n  Port        Device ID        Port ID       System Name    Capabilities  TTL\n--------- ----------------- ------------- ----------------- ------------ -----\ngi2       28:6f:7f:0b:75:a0      Gi0      Fjallarodgardsfor      B        105\n                                          skola-AP03"
+        if command == "show mac address-table": return "Flags: I - Internal usage VLAN\nAging time is 300 sec\n\n    Vlan          Mac Address         Port       Type\n------------ --------------------- ---------- ----------\n     1         00:08:32:0f:00:61       0         self\n     10        00:aa:bb:00:00:01      gi1      dynamic\n     20        00:aa:bb:00:00:02      Po1      dynamic"
+
+    def change(self, command):
+        if command == "vlan database": self.context = ("database", 0); return
+        if m := re.fullmatch(r"interface vlan (\d+)", command): self.context = ("vlan", int(m[1])); return
+        if m := re.fullmatch(r"interface (\S+)", command):
+            if m[1] not in self.ports: return "% bad parameter value"
+            self.context = ("port", m[1]); return
+        kind, item = self.context if isinstance(self.context, tuple) else ("", "")
+        if kind == "database" and (m := re.fullmatch(r"vlan (\d+)", command)): self.vlans.setdefault(int(m[1]), ""); return
+        if kind == "vlan" and item in self.vlans and command.startswith("name "): self.vlans[item] = command[5:]; return
+        if kind != "port": return self.errors
+        p = self.ports[item]
+        if command in ("shutdown", "no shutdown"): p["shut"] = command == "shutdown"
+        elif command == "no description": p["description"] = ""
+        elif m := re.fullmatch(r'description "(.*)"', command): p["description"] = m[1]
+        elif command == "switchport mode access": p["mode"] = "access"
+        elif m := re.fullmatch(r"switchport access vlan (\d+)", command): p["untagged"] = int(m[1])
+        else: return self.errors
+
+
+DEMOS = {"hpe_comware": ComwareDemo, "cisco_aireos": WirelessDemo, "apc_rpdu": PowerDemo, "hp_procurve": ProCurveDemo, "ruckus_fastiron": FastIronDemo,
+         "huawei_vrp": HuaweiDemo, "cisco_smb": SmallBusinessDemo}

@@ -1,0 +1,73 @@
+# Huawei S-series campus switches running VRP 5. CloudEngine (VRP 8) needs a separate commit step and is not covered.
+id = "huawei_vrp"
+label = "Huawei S-series (VRP 5)"
+kind = "switch"
+prompt = "angle"
+identify = "display version"
+fingerprint = 'VRP \(R\) software, Version 5\.\d+ \(S\d'
+version = 'VRP \(R\) software, Version ([^\n]+?)\s*(?:\n|$)'
+model = '(?im)^\s*(?:HUAWEI|Quidway)\s+(S\S+).* uptime is'
+setup = ["screen-length 0 temporary"]
+error = '(?m)^\s*Error\s*:'
+ssh = "huawei"
+persistence = "Changes affect the running configuration only; use save on the device to keep them after a restart."
+
+[switch]
+running = "display current-configuration"
+status = "display interface brief"
+neighbors = ["display lldp neighbor"]
+addresses = ["display mac-address"]
+hostname = '(?m)^\s*sysname\s+(\S+)'
+ports = '(?:Ethernet|GigabitEthernet|XGigabitEthernet|MultiGE|40GE|100GE)\d+/\d+/\d+'
+status_row = '^\s*(?P<port>[A-Za-z0-9]+\d+/\d+/\d+)(?:\(\w+\))?\s+(?P<status>[*^#-]?(?:up|down))(?:\(\w+\))?\s'
+vlan_config = 'vlan (?:batch )?(?P<id>\d+(?: to \d+| \d+)*)'
+vlan_name = 'description (.+)'
+default_allowed = "1"
+default_mode = "dynamic auto"  # with no link type set, the default depends on model and version
+group_name = "eth-trunk{}"
+address_row = '^\s*(?P<mac>[0-9a-fA-F]{4}(?:-[0-9a-fA-F]{4}){2})\s+(?P<vlan>\d+)\S*\s+(?P<port>\S+)'
+
+[switch.states]
+up = "connected"
+down = "notconnect"
+"*down" = "disabled"
+"^down" = "inactive"
+"#down" = "err-disabled"
+"-down" = "err-disabled"
+
+[switch.aliases]
+Eth = "Ethernet"
+GE = "GigabitEthernet"
+XGE = "XGigabitEthernet"
+
+[switch.read]
+description = 'description (.+)'
+disabled = 'shutdown'
+access = 'port link-type access'
+trunk = 'port link-type trunk'
+access_vlan = 'port default vlan (\d+)'
+native_vlan = 'port trunk pvid vlan (\d+)'
+allow = 'port trunk allow-pass vlan (.+)'
+disallow = 'undo port trunk allow-pass vlan (.+)'
+group = 'eth-trunk (\d+)'
+readonly = ['undo portswitch', 'port link-type (?:hybrid|dot1q-tunnel)', 'port hybrid .*', 'ip address .*']
+
+[switch.write]
+begin = ["system-view"]
+end = ["return"]
+vlan = ["vlan {id}", "description {name}", "quit"]
+port = ["interface {port}"]
+leave_port = ["quit"]
+description = ["description {value}"]
+no_description = ["undo description"]
+enable = ["undo shutdown"]
+disable = ["shutdown"]
+# A port must be back on its default VLANs before its link type can change.
+leave_access = ["undo port default vlan"]
+leave_trunk = ["undo port trunk pvid vlan", "undo port trunk allow-pass vlan all", "port trunk allow-pass vlan 1"]
+access = ["port link-type access"]
+trunk = ["port link-type trunk"]
+access_vlan = ["port default vlan {value}"]
+native_vlan = ["port trunk pvid vlan {value}"]
+clear_allowed = ["undo port trunk allow-pass vlan all"]
+allowed_vlans = ["port trunk allow-pass vlan {value}"]

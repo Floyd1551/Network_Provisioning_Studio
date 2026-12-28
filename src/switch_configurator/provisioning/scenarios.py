@@ -65,6 +65,11 @@ def unavailable(scenario, snapshot):
     return ""
 
 
+def unavailable_switch(scenario, device):
+    if scenario.id == "uplink" and not get_driver(device.driver_id).trunk_edits: return "Trunk ports can only be viewed on this platform for now."
+    return ""
+
+
 def merge_intents(existing, incoming):
     """Never overwrite a user's staged entry or silently combine policy order."""
     merged = deepcopy(existing)
@@ -153,6 +158,8 @@ def compile_router(ident, values, snapshot, existing=None):
 
 def compile_switch(ident, values, device, existing=None):
     scenario = scenario_by_id("switch", ident)
+    reason = unavailable_switch(scenario, device)
+    if reason: raise ValueError(reason)
     names = values.get("ports", [])
     if not isinstance(names, list) or not names or len(set(names)) != len(names): raise ValueError("Select at least one distinct port.")
     if any(name not in device.ports or not device.ports[name].manageable for name in names): raise ValueError("Select discovered, editable standalone switch ports only.")
@@ -176,7 +183,7 @@ def compile_switch(ident, values, device, existing=None):
             patch.update(mode="trunk", native_vlan=native, allowed_vlans=allowed)
             if "portfast" in device.capabilities: patch["portfast"] = "disabled"
             if "bpduguard" in device.capabilities: patch["bpduguard"] = "disabled"
-            if device.driver_id in ("extreme_exos", "tplink_jetstream"):
+            if device.driver_id in ("extreme_exos", "tplink_jetstream", "hp_procurve"):
                 notes.append("Allowed VLANs are tagged memberships on this platform; exclude the native VLAN.")
             notes.append("PortFast and BPDU Guard are disabled on platforms where this driver supports those fields.")
         else:

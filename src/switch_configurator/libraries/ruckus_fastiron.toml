@@ -1,0 +1,64 @@
+# Ruckus, Brocade and Foundry switches running FastIron (ICX, FCX, FWS...).
+# Trunk ports are view-only: 08.0.80 replaced the dual-mode command, so the right commands depend on the version.
+id = "ruckus_fastiron"
+label = "Ruckus / Brocade FastIron"
+kind = "switch"
+prompt = "hash"
+identify = "show version"
+fingerprint = '(?s)(?:Ruckus|CommScope|Brocade|Foundry)\b.*\bSW: Version'
+version = 'SW: Version (\S+)'
+model = 'HW: (?:Stackable )?(\S+)'
+setup = ["skip-page-display"]
+error = '(?im)^\s*(?:Invalid input|Incomplete command|Ambiguous input|Unrecognized command|Error\b)'
+ssh = "ruckus_fastiron"
+persistence = "Changes affect the running configuration only; use write memory on the device to keep them after a restart."
+
+[switch]
+running = "show running-config"
+status = "show interfaces brief"
+neighbors = ["show lldp neighbors detail"]
+addresses = ["show mac-address"]
+hostname = '(?m)^hostname (\S+)'
+hostname_optional = true
+interface = 'ethernet (.+)'
+ports = '\d+(?:/\d+){0,2}'
+unlisted = true
+trunk_edits = false
+status_row = '^\s*(?P<port>\d+(?:/\d+){0,2})\s+(?P<status>Up|Down|Disabled?)\s+\S+\s+\S+\s+(?P<speed>\S+)'
+vlan_config = 'vlan (?P<id>\d+)(?: name (?P<name>.+?))?(?: by port)?'
+vlan_name = '(?!)'
+groups = ['lag .* id (?P<group>\d+)', 'trunk (?:switch |server )?(?P<ports>ethe.+)']
+group_ports = 'ports (.+)'
+group_name = "lg{}"
+address_row = '^\s*(?P<mac>[0-9a-fA-F]{4}(?:\.[0-9a-fA-F]{4}){2})\s+(?P<port>\S+)\s+(?:[A-Za-z]\S*|\d+)\s+(?P<vlan>\d+)'
+
+[switch.states]
+Up = "connected"
+Down = "notconnect"
+Disable = "disabled"
+Disabled = "disabled"
+
+[switch.read]
+description = 'port-name (.+)'
+disabled = 'disable'
+readonly = ['ip address .*', 'ipv6 address .*', 'route-only', 'dual-mode.*', 've .*']
+
+[switch.members]
+untagged = 'untagged (.+)'
+tagged = 'tagged (.+)'
+default_vlan = 1
+
+[switch.write]
+begin = ["configure terminal"]
+end = ["end"]
+vlan = ["vlan {id} name {name} by port", "exit"]
+port = ["interface ethernet {port}"]
+leave_port = ["exit"]
+description = ["port-name {value}"]
+no_description = ["no port-name"]
+enable = ["enable"]
+disable = ["disable"]
+member = ["vlan {id}"]
+leave_member = ["exit"]
+untag = ["untagged ethernet {port}"]
+untag_out = ["no untagged ethernet {port}"]

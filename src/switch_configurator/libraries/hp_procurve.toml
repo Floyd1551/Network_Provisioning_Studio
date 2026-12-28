@@ -1,0 +1,59 @@
+# HP ProCurve, HP and Aruba switches running ProVision / ArubaOS-Switch (2510, 2530, 2540, 2610, 2810, 2910, 2920, 2930, 3500, 3800, 5400...).
+# VLANs list their ports here, instead of ports naming their VLANs.
+id = "hp_procurve"
+label = "HP ProCurve / ArubaOS-Switch"
+kind = "switch"
+prompt = "hash"
+identify = "show version"
+fingerprint = '(?m)^\s*Image stamp:'
+version = '(?m)^(?:Boot Image:)?\s*([A-Z]{1,2}\.\d\d\.\S+)\s*$'
+model = { command = "show running-config", pattern = '(?m)^; (\S+) Configuration Editor' }
+setup = ["no page", "terminal width 511"]
+error = '(?im)^\s*(?:(?:Invalid|Incomplete|Ambiguous|Unknown|Inconsistent) (?:input|value|command)|Error\b|Module not present|Maximum number|Unable to|Command (?:failed|rejected))'
+ssh = "hp_procurve"
+persistence = "Changes affect the running configuration only; use write memory on the device to keep them after a restart."
+
+[switch]
+running = "show running-config"
+status = "show interfaces brief"
+neighbors = ["show lldp info remote-device"]
+addresses = ["show mac-address"]
+hostname = '(?m)^hostname "?([^"\n]+?)"?\s*$'
+hostname_optional = true
+ports = '(?:\d+/)?[A-Z]?\d+'
+unlisted = true
+status_row = '^\s*(?P<port>(?:\d+/)?[A-Z]?\d+)(?:-Trk\d+)?\*?\s+[^|]*\|\s*(?:Yes|No)\s+(?:Yes|No)\s+(?P<status>Up|Down)\s+(?P<speed>\d\w*)?'
+vlan_config = 'vlan (?P<id>\d+)'
+vlan_name = 'name "?(.+?)"?'
+groups = ['trunk (?P<ports>\S+) (?P<group>[Tt]rk\d+)(?: .*)?']
+address_row = '^\s*(?P<mac>[0-9a-fA-F]{6}-[0-9a-fA-F]{6})\s+(?P<port>\S+)(?:\s+(?P<vlan>\d+))?\s*$'
+neighbor_table = "ruled"
+
+[switch.states]
+Up = "connected"
+Down = "notconnect"
+
+[switch.read]
+description = 'name "?(.+?)"?'
+disabled = 'disable'
+readonly = ['routing', 'ip address .*']
+
+[switch.members]
+untagged = 'untagged (.+)'
+tagged = 'tagged (.+)'
+
+[switch.write]
+begin = ["configure terminal"]
+end = ["end"]
+vlan = ["vlan {id}", 'name "{name}"', "exit"]
+port = ["interface {port}"]
+leave_port = ["exit"]
+description = ['name "{value}"']
+no_description = ["no name"]
+enable = ["enable"]
+disable = ["disable"]
+member = ["vlan {id}"]
+leave_member = ["exit"]
+untag = ["untagged {port}"]
+tag = ["tagged {port}"]
+tag_out = ["no tagged {port}"]

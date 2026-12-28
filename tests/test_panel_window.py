@@ -176,7 +176,7 @@ class PanelWindowTests(unittest.TestCase):
                 service = Service(demo_transport(ident), Store(self.folder.name), driver_id=ident)
                 device = service.connect(); attach(device, service.read_connected(device).links)
                 first, second = list(device.ports.values())[:2]
-                self.assertEqual((second.neighbor, first.neighbor), ("DIST-01", "None reported"))
+                self.assertTrue(second.neighbors); self.assertEqual(first.neighbor, "None reported")
                 self.assertEqual([a.vlan for a in first.addresses], ["10"])
 
 

@@ -31,9 +31,9 @@ class SSHTransport:
                 m = re.match(r"(\[[^\]\r\n]+\])", prompt)
                 if not m: raise RuntimeError("Unsupported RouterOS prompt.")
                 self.pattern = r"(?m)^" + re.escape(m[1]) + r"(?: /[^\r\n]*)?\s*>\s*$"
-            elif self.options["device_type"] == "hp_comware":
+            elif self.options["device_type"] in ("hp_comware", "huawei"):
                 m = re.fullmatch(r"<([\w.-]+)>", prompt.strip())
-                if not m: raise RuntimeError("Unsupported Comware prompt.")
+                if not m: raise RuntimeError("Unsupported Comware or Huawei prompt.")
                 self.pattern = rf"(?m)^(?:<{re.escape(m[1])}>|\[[~*]?{re.escape(m[1])}(?:-[^\]\r\n]+)?\])\s*$"
             else:
                 host = re.split(r"\s|\(", prompt.rstrip("#> "))[0]

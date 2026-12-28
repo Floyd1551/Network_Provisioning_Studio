@@ -8,12 +8,16 @@ Core editing means port description, administrative enable/disable, access/trunk
 | --- | --- | --- | --- |
 | Cisco | IOS / IOS-XE Catalyst | Core; voice VLAN; PoE auto/never; speed; duplex; PortFast; BPDU Guard | Other Cisco operating systems require separate drivers |
 | Arista Networks | EOS | Core; PortFast; BPDU Guard | Advanced MLAG, inherited configuration and other features are not modeled |
-| HPE Aruba Networking | AOS-CX | Core | ArubaOS-Switch/ProCurve and Instant On are unsupported; Comware has its own entry |
+| HPE Aruba Networking | AOS-CX | Core | Instant On is unsupported; ArubaOS-Switch/ProCurve and Comware have their own entries |
 | Juniper | Junos EX/QFX with ELS | Core; candidate validation and commit | Non-ELS `port-mode`, inherited groups/interface ranges, routed and aggregated ports are unsupported |
 | Extreme Networks | Switch Engine / ExtremeXOS | Core mapped to tagged/untagged VLAN membership | Fabric Engine/VOSS and other Extreme OS families are unsupported |
 | Dell | SmartFabric OS10, Full Switch mode | Core | SmartFabric mode, OS6, OS9 and SONiC are unsupported |
 | TP-Link | JetStream General-port CLI | Core mapped to PVID and tagged/untagged membership | Other firmware dialects, legacy access/trunk modes and unmanaged switches are unsupported |
 | HPE / H3C | Comware 5 and 7 (command library) | Core | Hybrid, routed and link-aggregation ports are read-only |
+| HP / Aruba | ProCurve and ArubaOS-Switch (command library) | Core | Link-group members are read-only |
+| Huawei | S-series on VRP 5 (command library) | Core | Hybrid, routed and Eth-Trunk ports are read-only; CloudEngine is not covered |
+| Ruckus / Brocade | FastIron (command library) | Core, access ports only | Trunk ports are read-only |
+| Cisco Small Business | 300, 350, 500, 550 and CBS (command library) | Core, access ports only | Trunk ports are read-only |
 | Cisco (additional) | Standalone NX-OS Nexus | Core | ACI mode is unsupported; device-specific reserved VLANs still apply |
 
 Voice VLAN, PoE configuration, speed and duplex controls are disabled for the added platforms. STP controls are also disabled except on Arista EOS. A role profile loads only supported fields and identifies skipped fields.

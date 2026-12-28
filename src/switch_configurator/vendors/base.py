@@ -66,6 +66,7 @@ class Driver:
     kind = "switch"
     prompt = ""  # libraries name the prompt style their family uses
     ssh = ""
+    trunk_edits = True
 
     @property
     def required(self):

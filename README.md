@@ -53,7 +53,7 @@ After discovery, select ports or use a provisioning wizard to stage changes, ins
 
 ## Command libraries and other devices
 
-Each brand's own commands can be described in a [command library](docs/COMMAND_LIBRARIES.md), a text file the app loads at start. HPE/H3C Comware switches, Cisco AireOS wireless controllers and APC rack power strips work this way. Devices that are not switches show cards for what they contain, such as outlets or access points, with their own reviewed actions.
+Each brand's own commands can be described in a [command library](docs/COMMAND_LIBRARIES.md), a text file the app loads at start. HPE/H3C Comware, HP ProCurve/ArubaOS-Switch, Huawei S-series, Ruckus/Brocade FastIron and Cisco Small Business switches, Cisco AireOS wireless controllers and APC rack power strips work this way. Devices that are not switches show cards for what they contain, such as outlets or access points, with their own reviewed actions.
 
 ## Connect a real switch
 

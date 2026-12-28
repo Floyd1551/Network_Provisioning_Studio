@@ -11,7 +11,7 @@ KINDS = {"switch", "wireless", "power", "console", "other"}
 PROMPTS = {"hash", "angle", "paren", "apc"}
 # Connecting sends these without a review, so a library may only name commands that cannot change a device.
 READ_WORDS = {"show", "display", "about", "prodinfo", "olstatus", "phreading", "devreading"}
-PAGING = re.compile(r"terminal (?:length|width) \d+|no page|no paging|screen-length disable|screen-length 0 temporary|config paging disable|skip-page-display")
+PAGING = re.compile(r"terminal (?:length|width) \d+|no page|no paging|screen-length disable|screen-length 0 temporary|config paging disable|skip-page-display|terminal datadump")
 PLAIN = re.compile(r"[A-Za-z0-9][\w.:/-]{0,63}")
 
 
@@ -92,6 +92,30 @@ def vlan_words(value, chunk=10):
     return [" ".join(parts[i:i + chunk]) for i in range(0, len(parts), chunk)]
 
 
+def port_list(text):
+    """Ports named in a VLAN: '1-5,A1,1/1-1/4' or 'ethe 1/1/1 to 1/1/4 ethe 1/1/9'."""
+    text = re.sub(r"\blag \d+(?: to \d+)?", " ", text)
+    text = re.sub(r"\s+to\s+", "-", re.sub(r"\beth\w*\s+", " ", text))
+    names = []
+    for part in re.split(r"[,\s]+", text):
+        match = re.fullmatch(r"(\S*?)(\d+)-(\S*?)(\d+)", part)
+        if match:
+            first, last = int(match[2]), int(match[4])
+            if match[1] != match[3] or not 0 <= last - first < 512: raise ValueError(f"Port range not understood: {part}. Discovery stopped.")
+            names += [f"{match[1]}{n}" for n in range(first, last + 1)]
+        elif part: names.append(part)
+    return names
+
+
+def sections(text):
+    """Configuration as (heading, indented lines) pairs."""
+    result = []
+    for line in text.splitlines():
+        if line and not line[0].isspace(): result.append((line, []))
+        elif line.strip() and result: result[-1][1].append(line.strip())
+    return result
+
+
 class LibraryDriver(Driver):
     data = {}
 
@@ -104,69 +128,188 @@ class LibraryDriver(Driver):
 
 
 class LibrarySwitch(LibraryDriver):
+    """A switch whose VLANs are set on each port, or, with [switch.members], listed under each VLAN."""
     capabilities = CORE
+
+    @property
+    def rules(self): return self.data["switch"]
+
+    @property
+    def required(self): return tuple(c for c in (self.version_command, self.running_command, self.status_command, self.vlan_command) if c)
+
+    @property
+    def optional(self):
+        named = [self.data[key]["command"] for key in ("model", "version") if isinstance(self.data.get(key), dict)]
+        return tuple(dict.fromkeys(c for c in named if c not in self.required))
+
+    def about(self, key, outputs):
+        rule = self.data.get(key)
+        command, pattern = (rule["command"], rule["pattern"]) if isinstance(rule, dict) else (self.version_command, rule)
+        return self.fact(pattern, outputs.get(command, ""), f"Unknown {key}")
 
     def full_name(self, name):
         match = re.fullmatch(r"([A-Za-z-]+)(\d.*)", name)
-        return self.data["switch"]["aliases"].get(match[1], match[1]) + match[2] if match else name
+        return self.names.get(match[1].lower(), match[1]) + match[2] if match else name
+
+    @property
+    def names(self): return {brief.lower(): full for brief, full in self.rules.get("aliases", {}).items()}
 
     def read_port(self, name, lines):
-        rules, port = self.data["switch"]["read"], Port(name)
-        config, allowed = port.config, vlan_set(self.data["switch"]["default_allowed"])
-        config["mode"] = "access"
+        rules, port = self.rules["read"], Port(name)
+        config, allowed = port.config, vlan_set(self.rules.get("default_allowed", "none"))
+        config["mode"] = self.rules.get("default_mode", "access")
         for line in lines:
-            def found(key): return re.fullmatch(rules[key], line)
+            def found(key): return re.fullmatch(rules[key], line) if key in rules else None
             if found("disabled"): config["enabled"] = False
+            elif found("access"): config["mode"] = "access"
             elif found("trunk"): config["mode"] = "trunk"
             elif m := found("description"): config["description"] = m[1]
             elif m := found("access_vlan"): config["access_vlan"] = int(m[1])
             elif m := found("native_vlan"): config["native_vlan"] = int(m[1])
             elif m := found("disallow"): allowed -= spread(m[1])
             elif m := found("allow"): allowed |= spread(m[1])
+            elif m := found("group"): port.manageable = False; port.metadata["group"] = m[1]
             if any(re.fullmatch(rule, line) for rule in rules["readonly"]): port.manageable = False
         config["allowed_vlans"] = "all" if len(allowed) == 4094 else compact(allowed)
         return port
 
+    def config_vlans(self, parts):
+        """Read VLANs and their names from the configuration. Yields (number, name, lines)."""
+        flat = [(header, lines) for header, lines in parts] + [(line, []) for header, lines in parts if header == "vlan database" for line in lines]
+        for header, lines in flat:
+            match = re.fullmatch(self.rules["vlan_config"], header.strip())
+            if not match: continue
+            name = match.groupdict().get("name") or next((m[1] for line in lines if (m := re.fullmatch(self.rules["vlan_name"], line))), "")
+            for number in sorted(spread(match["id"])): yield number, name, lines
+
+    def join_vlans(self, ports, parts, channels):
+        """Work out each port's VLANs where the configuration lists ports under VLANs."""
+        rules = self.rules["members"]
+        untagged, tagged = {}, {name: set() for name in ports}
+        for number, _, lines in self.config_vlans(parts):
+            for line in lines:
+                if m := re.fullmatch(rules["untagged"], line): untagged.update((name, number) for name in port_list(m[1]))
+                elif m := re.fullmatch(rules["tagged"], line):
+                    for name in port_list(m[1]): tagged.setdefault(name, set()).add(number)
+        for group, members in channels.items():  # a link group is listed by its own name; its ports share its VLANs
+            for listed in {n for n in (*untagged, *tagged) if n.lower() == group}:
+                for name in members:
+                    if listed in untagged: untagged[name] = untagged[listed]
+                    tagged[name] = tagged[name] | tagged.get(listed, set())
+        for name, port in ports.items():
+            native, others = untagged.get(name), tagged[name]
+            if native is None and not others and "default_vlan" in rules: native = rules["default_vlan"]
+            if native is None and not others: port.manageable = False
+            port.config.update(mode="trunk" if others else "access", access_vlan=native, native_vlan=native, allowed_vlans=compact(others))
+
+    def groups(self, ports, parts):
+        """Link groups by name. Their members are read-only, because the group owns their settings."""
+        found = {}
+        for name, port in ports.items():
+            if "group" in port.metadata: found.setdefault(self.rules.get("group_name", "{}").format(port.metadata["group"]).lower(), []).append(name)
+        for header, lines in parts:
+            match = next((m for rule in self.rules.get("groups", ()) if (m := re.fullmatch(rule, header.strip()))), None)
+            if not match: continue
+            named = match.groupdict()
+            texts = [named["ports"]] if named.get("ports") else [m[1] for line in lines if (m := re.fullmatch(self.rules["group_ports"], line))]
+            members = [name for text in texts for name in port_list(text) if name in ports]
+            for name in members: ports[name].manageable = False
+            if named.get("group"): found[self.rules.get("group_name", "{}").format(named["group"]).lower()] = members
+        return found
+
     def parse(self, outputs):
-        rules, running = self.data["switch"], outputs[self.running_command]
-        ports = {name: self.read_port(name, lines) for name, lines in blocks(running).items() if re.fullmatch(self.interface_pattern, name)}
-        for line in outputs[self.status_command].splitlines():
-            match = re.match(rules["status_row"], line)
-            port = ports.get(self.full_name(match["port"])) if match else None
-            if port: port.status, port.speed = rules["states"].get(match["status"], "unknown"), match["speed"]
-        rows = (re.match(rules["vlan_row"], line) for line in outputs[self.vlan_command].splitlines())
-        host = self.fact(rules["hostname"], running, "")
-        if not host: raise ValueError("Missing hostname in configuration; refusing incomplete discovery.")
-        identity = outputs[self.version_command]
-        device = self.finish_device(outputs, ports, {int(m["id"]): m["name"] for m in rows if m}, host,
-                                    self.fact(self.data.get("model"), identity, "Unknown model"), self.fact(self.data.get("version"), identity, "Unknown version"))
-        device.aliases = {brief.lower(): full.lower() for brief, full in rules["aliases"].items()}
+        rules, running = self.rules, outputs[self.running_command]
+        found = {}
+        for name, lines in blocks(running).items():
+            match = re.fullmatch(rules.get("interface", "(.+)"), name)
+            if match: found.setdefault(self.full_name(match[1]), []).extend(lines)
+        rows = [m for line in outputs[self.status_command].splitlines() if (m := re.match(rules["status_row"], line))]
+        if rules.get("unlisted"):  # this family leaves ports with default settings out of its configuration
+            for row in rows: found.setdefault(self.full_name(row["port"]), [])
+        ports = {name: self.read_port(name, lines) for name, lines in found.items() if re.fullmatch(self.interface_pattern, name)}
+        parts = sections(running)
+        channels = self.groups(ports, parts)
+        if "members" in rules: self.join_vlans(ports, parts, channels)
+        for row in rows:
+            port = ports.get(self.full_name(row["port"]))
+            if not port: continue
+            port.status, port.speed = rules["states"].get(row["status"], "unknown"), row.groupdict().get("speed") or "unknown"
+            if port.status == "notconnect" and not port.config["enabled"]: port.status = "disabled"
+        if not self.trunk_edits:
+            for port in ports.values():
+                if port.config["mode"] != "trunk": continue
+                port.manageable = False
+                if "members" not in rules: port.config["allowed_vlans"] = "not read"
+        if self.vlan_command: vlans = {int(m["id"]): m["name"] for line in outputs[self.vlan_command].splitlines() if (m := re.match(rules["vlan_row"], line))}
+        else:
+            vlans = {1: ""}
+            for number, name, _ in self.config_vlans(parts): vlans[number] = name or vlans.get(number, "")
+            vlans = {number: name or f"VLAN {number}" for number, name in sorted(vlans.items())}
+        host, model = self.fact(rules["hostname"], running, ""), self.about("model", outputs)
+        if not host and not rules.get("hostname_optional"): raise ValueError("Missing hostname in configuration; refusing incomplete discovery.")
+        device = self.finish_device(outputs, ports, vlans, host or model, model, self.about("version", outputs))
+        device.aliases = {brief: full.lower() for brief, full in self.names.items()}
+        device.links = {"channels": channels, "address_row": rules.get("address_row", ""), "ruled": rules.get("neighbor_table") == "ruled"}
+        if not self.trunk_edits: device.warnings.append(f"{self.label}: trunk ports are shown but cannot be edited yet.")
         return device
 
     def commands(self, changes, device):
         self.validate(changes, device)
-        write, result = self.data["switch"]["write"], []
-        def add(step, **values): result.extend(line.format(**values) for line in write[step])
+        write, result = self.rules["write"], []
+        def add(step, **values): result.extend(line.format(**values) for line in write.get(step, ()))
         add("begin")
         for number, name in sorted(changes.vlans.items()): add("vlan", id=number, name=name)
         for name, patch in changes.ports.items():
-            if set(patch) & VLAN_FIELDS: self.vlan_intent(patch, device.ports[name], device, changes)
-            add("port", port=name)
+            port, joining = device.ports[name], "members" in self.rules
+            intent = self.vlan_intent(patch, port, device, changes) if set(patch) & VLAN_FIELDS else None
+            if intent and intent[0]["mode"] == "trunk" and not self.trunk_edits:
+                raise ValueError(f"{self.label}: trunk ports cannot be edited yet, because the commands differ between software versions. Use Raw console.")
+            start = len(result)
             if patch.get("enabled") is False: add("disable")
             if "description" in patch: add("description" if patch["description"] else "no_description", value=patch["description"])
-            if "mode" in patch: add(patch["mode"])
-            for key in ("access_vlan", "native_vlan"):
-                if key in patch: add(key, value=patch[key])
-            if "allowed_vlans" in patch:
-                add("clear_allowed")
-                for words in vlan_words(patch["allowed_vlans"]): add("allowed_vlans", value=words)
-            if patch.get("enabled") is True: add("enable")
-            add("leave_port")
+            if intent and not joining:
+                if "mode" in patch:
+                    if patch["mode"] != port.config["mode"]: add("leave_" + port.config["mode"].split()[-1])
+                    add(patch["mode"])
+                for key in ("access_vlan", "native_vlan"):
+                    if key in patch: add(key, value=patch[key])
+                if "allowed_vlans" in patch:
+                    add("clear_allowed")
+                    for words in vlan_words(patch["allowed_vlans"]): add("allowed_vlans", value=words)
+            if patch.get("enabled") is True and not (intent and joining): add("enable")
+            self.inside(result, start, "port", port=name)
+            if not (intent and joining): continue
+            self.join_commands(name, port, intent, device, changes, result)
+            if patch.get("enabled") is True:
+                start = len(result); add("enable"); self.inside(result, start, "port", port=name)
         add("end")
         return result
 
+    def inside(self, result, start, step, **values):
+        """Wrap the commands added since start in the context they belong to."""
+        body = result[start:]
+        if not body: return
+        write = self.rules["write"]
+        result[start:] = [line.format(**values) for line in write[step]] + body + write["leave_" + step]
+
+    def join_commands(self, name, port, intent, device, changes, result):
+        desired, native, tagged = intent
+        write, config = self.rules["write"], port.config
+        if desired["mode"] == "trunk" and desired["allowed_vlans"] in ("all", "none"): raise ValueError("List the tagged VLANs for this trunk; all and none cannot be used here.")
+        if native in tagged: raise ValueError("Allowed VLANs list tagged VLANs only here; leave out the native VLAN.")
+        if tagged - (device.vlans.keys() | changes.vlans.keys()): raise ValueError("Create every tagged VLAN before assigning it.")
+        old, had = config["native_vlan"], vlan_set(config["allowed_vlans"])
+        base = self.rules["members"].get("default_vlan")
+        steps = []
+        # Some families must return a port to the default VLAN before it can join another.
+        if "untag_out" in write and old not in (native, base): steps.append(("untag_out", old))
+        if native != old and native != base: steps.append(("untag", native))
+        steps += [("tag", number) for number in sorted(tagged - had)] + [("tag_out", number) for number in sorted(had - tagged - {native})]
+        for step, number in steps:
+            start = len(result); result.extend(line.format(port=name) for line in write[step]); self.inside(result, start, "member", id=number)
+
     def recover(self, service):
-        for command in self.data["switch"]["write"]["end"]: service.execute(command)
+        for command in self.rules["write"]["end"]: service.execute(command)
 
 
 class LibraryEquipment(LibraryDriver):
@@ -249,15 +392,24 @@ def build(data):
     if data["kind"] == "switch":
         need(data, ("switch",), "The library")
         rules = data["switch"]
-        need(rules, ("running", "status", "vlans", "hostname", "ports", "status_row", "vlan_row", "states", "aliases", "default_allowed", "read", "write"), "[switch]")
-        need(rules["read"], ("description", "disabled", "trunk", "access_vlan", "native_vlan", "allow", "disallow", "readonly"), "[switch.read]")
-        need(rules["write"], ("begin", "end", "vlan", "port", "leave_port", "description", "no_description", "enable", "disable", "access", "trunk",
-                              "access_vlan", "native_vlan", "clear_allowed", "allowed_vlans"), "[switch.write]")
-        patterns = [rules[k] for k in ("hostname", "ports", "status_row", "vlan_row")] + [p for v in rules["read"].values() for p in (v if isinstance(v, list) else [v])]
+        joining = "members" in rules
+        need(rules, ("running", "status", "hostname", "ports", "status_row", "states", "read", "write"), "[switch]")
+        need(rules, ("vlan_row",) if "vlans" in rules else ("vlan_config", "vlan_name"), "[switch]")
+        need(rules["read"], ("description", "disabled", "readonly") + (() if joining else ("trunk", "access_vlan", "native_vlan", "allow", "disallow")), "[switch.read]")
+        steps = ("begin", "end", "vlan", "port", "leave_port", "description", "no_description", "enable", "disable")
+        if joining: need(rules, ("vlan_config",), "[switch]"); need(rules["members"], ("untagged", "tagged"), "[switch.members]"); steps += ("member", "leave_member", "untag")
+        else: steps += ("access", "access_vlan")
+        if rules.get("trunk_edits", True): steps += ("tag", "tag_out") if joining else ("trunk", "native_vlan", "clear_allowed", "allowed_vlans")
+        need(rules["write"], steps, "[switch.write]")
+        if not all(isinstance(c, str) and c.isascii() and c.isprintable() for lines in rules["write"].values() for c in lines): raise LibraryError("[switch.write] commands must be single lines of plain text")
+        patterns = [rules[k] for k in ("hostname", "ports", "status_row", "vlan_row", "vlan_config", "vlan_name", "interface", "address_row", "group_ports") if k in rules]
+        patterns += rules.get("groups", []) + [rules["members"][k] for k in ("untagged", "tagged") if joining] + [p for v in rules["read"].values() for p in (v if isinstance(v, list) else [v])]
         neighbors, addresses = tuple(rules.get("neighbors", ())), tuple(rules.get("addresses", ()))
-        reads += [rules["running"], rules["status"], rules["vlans"], *neighbors, *addresses]
+        reads += [rules["running"], rules["status"], *([rules["vlans"]] if "vlans" in rules else []), *neighbors, *addresses]
+        for key in ("model", "version"):
+            if isinstance(data.get(key), dict): reads.append(data[key]["command"]); patterns.append(data[key]["pattern"])
         base = LibrarySwitch
-        attributes |= dict(running_command=rules["running"], status_command=rules["status"], vlan_command=rules["vlans"], neighbor_commands=neighbors,
+        attributes |= dict(running_command=rules["running"], status_command=rules["status"], vlan_command=rules.get("vlans", ""), trunk_edits=rules.get("trunk_edits", True), neighbor_commands=neighbors,
                            address_commands=addresses, interface_pattern=rules["ports"])
     else:
         need(data, ("tables",), "The library")
