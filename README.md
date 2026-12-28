@@ -1,6 +1,6 @@
-# Network Provisioning Studio 1.0 RC2
+# Network Provisioning Studio 1.0 RC3
 
-**Windows installer:** run `NetworkProvisioningStudio-1.0.0rc2-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
+**Windows installer:** run `NetworkProvisioningStudio-1.0.0rc3-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
 
 **Portable Windows release:** extract the release ZIP and run `NetworkProvisioningStudio.exe`. No Python installation is needed for the packaged app. See [installation, upgrades and release limitations](docs/RELEASE.md). This release candidate is ready for local review and lab qualification; physical-device validation remains pending.
 
@@ -39,7 +39,7 @@ For the existing installation, close and reopen the app to load these source upd
 
 ## Connect and configure
 
-RC2 removes Demo from the connection choices. Simulated adapters remain available only to automated tests and the offline release smoke check.
+Demo is no longer among the connection choices. Simulated adapters remain available only to automated tests and the offline release smoke check.
 
 **Plug in a USB console cable while the app is running.** It finds the console speed, asks for a login if the device needs one, enters enable mode, identifies the system and opens it. Connecting only reads from the device.
 
@@ -131,5 +131,7 @@ Hardware fixture captures across supported OS families and releases; managed pol
 Command reference used for STP behavior: [Cisco PortFast and BPDU Guard](https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/10586-65.html), [Cisco IOS-XE layer 2 commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-9/command_reference/b_179_9300_cr/layer_2_3_commands.html).
 
 ## License
+
+Created by Floyd1551. Copyright 2026 Floyd1551 and Network Provisioning Studio contributors.
 
 Open source under the [Apache License 2.0](LICENSE). Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Bundled components keep their own licenses.

@@ -1,12 +1,12 @@
-# Windows deployment — v1.0 release candidate 2
+# Windows deployment — v1.0 release candidate 3
 
 ## Install and launch
 
-For a normal installation, download `NetworkProvisioningStudio-1.0.0rc2-Setup-x64.exe` and run it. Setup installs for the current Windows account, adds a Start menu entry and offers an optional desktop shortcut. Launch from Start. Remove the app using Windows Settings > Apps > Installed apps; saved data and credentials are preserved. The installer and application are unsigned.
+For a normal installation, download `NetworkProvisioningStudio-1.0.0rc3-Setup-x64.exe` and run it. Setup installs for the current Windows account, adds a Start menu entry and offers an optional desktop shortcut. Launch from Start. Remove the app using Windows Settings > Apps > Installed apps; saved data and credentials are preserved. The installer and application are unsigned.
 
 The portable ZIP remains available as an alternative:
 
-1. Extract the entire `NetworkProvisioningStudio-1.0.0rc2-windows-x64.zip` archive into a writable folder.
+1. Extract the entire `NetworkProvisioningStudio-1.0.0rc3-windows-x64.zip` archive into a writable folder.
 2. Open the extracted `NetworkProvisioningStudio` folder.
 3. Run `NetworkProvisioningStudio.exe`. Keep `_internal` alongside the executable.
 
@@ -49,7 +49,7 @@ To build the installer, install Inno Setup 6 and run `powershell -NoProfile -Exe
 
 The package has been checked on the build machine. A clean Windows machine check, signing/installer decisions and exact-device qualification remain release acceptance work.
 
-## Added after RC2, not yet in a published build
+## New in RC3 since RC2
 
 - **Stage, run, write to memory:** a strip shows where each change is, with undo and save next to it. Saving now works on every supported switch brand that needs it.
 - **Undo** for port and VLAN changes on switches, from the Device page or History.

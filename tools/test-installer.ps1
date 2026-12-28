@@ -1,7 +1,7 @@
 param([string]$Installer = '')
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-if (-not $Installer) { $Installer = Join-Path $projectRoot 'dist\NetworkProvisioningStudio-1.0.0rc2-Setup-x64.exe' }
+if (-not $Installer) { $Installer = Join-Path $projectRoot 'dist\NetworkProvisioningStudio-1.0.0rc3-Setup-x64.exe' }
 $testRoot = Join-Path $projectRoot 'test-artifacts'
 $installRoot = [IO.Path]::GetFullPath((Join-Path $testRoot 'installer-check'))
 if (-not $installRoot.StartsWith($testRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid test install path.' }

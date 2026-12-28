@@ -4,10 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "visual-switch-configurator"
-version = "1.0.0rc2"
+version = "1.0.0rc3"
 description = "Network Provisioning Studio for switches, routers and firewalls"
 readme = "README.md"
 requires-python = ">=3.11"
+authors = [{ name = "Floyd1551" }, { name = "Network Provisioning Studio contributors" }]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = ["PySide6>=6.7,<7", "pyserial>=3.5,<4", "netmiko>=4.4,<5"]

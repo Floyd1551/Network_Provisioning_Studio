@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.0rc2"
+  #define AppVersion "1.0.0rc3"
 #endif
 #define AppName "Network Provisioning Studio"
 #define AppExe "NetworkProvisioningStudio.exe"
@@ -10,6 +10,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=Floyd1551
+AppCopyright=Copyright 2026 Floyd1551 and Network Provisioning Studio contributors
 AppPublisherURL=https://github.com/Floyd1551/Network_Provisioning_Studio
 DefaultDirName={localappdata}\Programs\NetworkProvisioningStudio
 DefaultGroupName={#AppName}

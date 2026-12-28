@@ -1,4 +1,4 @@
-# Supported switch platform scope — 1.0 RC2
+# Supported switch platform scope — 1.0 RC3
 
 Support is tied to the operating system and CLI dialect, not every product carrying a manufacturer's name. All drivers are tested with synthetic fixtures and simulators only; no physical hardware has been qualified. Every driver except Cisco IOS / IOS-XE is marked experimental in the application.
 
