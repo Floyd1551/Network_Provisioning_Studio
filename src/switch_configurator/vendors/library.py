@@ -1,5 +1,5 @@
 """Device families described as data. One engine runs every library file. No GUI dependencies."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
 import tomllib
@@ -8,11 +8,14 @@ from .base import CORE, VLAN_FIELDS, Driver, blocks, compact
 
 FOLDER = Path(__file__).parents[1] / "libraries"
 KINDS = {"switch", "wireless", "power", "console", "other"}
-PROMPTS = {"hash", "angle", "paren", "apc"}
+PROMPTS = {"hash", "angle", "paren", "apc", "cyberpower", "bracket", "shell"}
 # Connecting sends these without a review, so a library may only name commands that cannot change a device.
-READ_WORDS = {"show", "display", "about", "prodinfo", "olstatus", "phreading", "devreading"}
+READ_WORDS = {"show", "display", "about", "prodinfo", "olstatus", "phreading", "devreading", "detstatus", "upsabout"}
+# Words that can also change a device are permitted only in these exact forms.
+READ_EXACT = re.compile(r"cat /etc/version|config -g config(?:\.\w+)+|admin version|system|sys show|ups (?:info|input|output) show|upsbatt show")
 PAGING = re.compile(r"terminal (?:length|width) \d+|no page|no paging|screen-length disable|screen-length 0 temporary|config paging disable|skip-page-display|terminal datadump")
 PLAIN = re.compile(r"[A-Za-z0-9][\w.:/-]{0,63}")
+SPACED = re.compile(r"[A-Za-z0-9][\w .:/-]{0,63}")  # only where the command puts quotes around it
 
 
 class LibraryError(ValueError): pass
@@ -22,11 +25,28 @@ class LibraryError(ValueError): pass
 class Table:
     title: str
     command: str
-    row: str
-    key: str
+    row: str = ""
+    key: str = ""
     detail: str = ""
     state: str = ""
     good: str = ""
+    many: bool = False  # several entries on one line
+    record: str = ""  # an entry spans lines; group 1 of this pattern says which entry a line starts or belongs to
+    fields: dict = field(default_factory=dict)
+    more: str = ""  # command that reads one entry's fields when they are needed
+
+    def read(self, text):
+        if self.record:
+            found, current = {}, None
+            for line in text.splitlines():
+                if m := re.search(self.record, line): current = found.setdefault(m[1], [])
+                if current is not None: current.append(line)
+            return [{self.key: ident} | self.values("\n".join(lines)) for ident, lines in found.items()]
+        lines = (re.finditer(self.row, line) if self.many else filter(None, [re.match(self.row, line)]) for line in text.splitlines())
+        blank = dict.fromkeys(self.fields, "") if self.more else {}
+        return [{k: (v or "").strip() for k, v in m.groupdict().items()} | blank for found in lines for m in found]
+
+    def values(self, text): return {name: m[1].strip() if (m := re.search(pattern, text)) else "" for name, pattern in self.fields.items()}
 
 
 @dataclass
@@ -40,6 +60,7 @@ class Action:
     warning: str = ""
     prompt: str = ""
     accept: str = ""
+    choices: list = field(default_factory=list)
 
 
 @dataclass
@@ -74,6 +95,7 @@ class ActionPlan:
 
 def read_only(command):
     words = command.split()
+    if READ_EXACT.fullmatch(command): return True
     return bool(words) and words[0].lower() in READ_WORDS and command.isascii() and command.isprintable() and not set(command) & set("|>;")
 
 
@@ -121,6 +143,7 @@ class LibraryDriver(Driver):
 
     def is_error(self, output): return bool(re.search(self.data["error"], output))
     def matches(self, text): return bool(re.search(self.fingerprint, text))
+    def conceal(self, output): return re.sub(self.data["hide"], r"\1(hidden)", output) if "hide" in self.data else output
 
     def fact(self, pattern, text, default):
         match = re.search(pattern, text) if pattern else None
@@ -319,7 +342,7 @@ class LibraryEquipment(LibraryDriver):
     @property
     def optional(self):
         commands = [item["command"] for item in self.data["facts"]] + [table.command for table in self.data["tables"]]
-        if isinstance(self.data.get("model"), dict): commands.append(self.data["model"]["command"])
+        commands += [self.data[key]["command"] for key in ("hostname", "model", "version") if isinstance(self.data.get(key), dict)]
         return tuple(dict.fromkeys(c for c in commands if c != self.version_command))
 
     def normalize_config(self, text): return ""  # readings change constantly; there is no configuration text to compare
@@ -328,44 +351,61 @@ class LibraryEquipment(LibraryDriver):
         identity = outputs[self.version_command]
         if not self.matches(identity): raise ValueError(f"Device identity does not match {self.label}.")
         usable = {command: text for command, text in outputs.items() if not self.is_error(text)}
-        tables = {}
-        for table in self.data["tables"]:
-            rows = (re.match(table.row, line) for line in usable.get(table.command, "").splitlines())
-            tables[table.title] = [{k: (v or "").strip() for k, v in m.groupdict().items()} for m in rows if m]
+        tables = {table.title: table.read(usable.get(table.command, "")) for table in self.data["tables"]}
         if not any(tables.values()): raise ValueError(f"{self.label}: nothing in the device's answers was recognized. Discovery stopped.")
-        model = self.data.get("model") or {}
+        def about(key, default):
+            rule = self.data.get(key)
+            command, pattern = (rule["command"], rule["pattern"]) if isinstance(rule, dict) else (self.version_command, rule)
+            return self.fact(pattern, usable.get(command, ""), default) or default
         facts = {item["name"]: self.fact(item["pattern"], usable.get(item["command"], ""), "") for item in self.data["facts"]}
         warnings = [f"Not available on this device: {command}" for command in outputs if command not in usable]
         warnings += [f"{table.title}: no entries recognized" for table in self.data["tables"] if table.command in usable and not tables[table.title]]
         warnings.append(f"{self.label}: experimental; not hardware-qualified.")
-        return Equipment(self.fact(self.data.get("hostname"), identity, self.label), self.fact(model.get("pattern"), usable.get(model.get("command"), ""), "Unknown model"),
-                         self.fact(self.data.get("version"), identity, "Unknown version"), self.data["kind"], {k: v for k, v in facts.items() if v}, tables,
+        return Equipment(about("hostname", self.label), about("model", "Unknown model"), about("version", "Unknown version"), self.data["kind"], {k: v for k, v in facts.items() if v}, tables,
                          self.data["tables"], self.data["actions"], outputs, warnings, self.id, self.label, self.persistence)
 
     def plan(self, device, action_id, keys, value=""):
         """Work out the exact commands for an action, refusing anything that is not a plain value."""
         if device.driver_id != self.id: raise ValueError("Device/library mismatch; reconnect.")
         action = next(a for a in device.actions if a.id == action_id)
-        key = next(t.key for t in device.layout if t.title == action.table)
-        rows = [row for row in device.tables[action.table] if row[key] in keys]
-        if not rows or len(rows) != len(set(keys)): raise ValueError("Select items that are still listed on the device.")
+        if action.table:
+            key = next(t.key for t in device.layout if t.title == action.table)
+            rows = [row for row in device.tables[action.table] if row[key] in keys]
+            if not rows or len(rows) != len(set(keys)): raise ValueError("Select items that are still listed on the device.")
+        else:  # applies to the device itself, and is proven by one of its facts if the device reports it
+            rows = [{}]
+            if action.prove not in device.facts: action = replace(action, prove="")
         if action.prompt:
             if len(rows) != 1: raise ValueError("Select one item for this change.")
-            if not re.fullmatch(action.accept, value): raise ValueError("That value is not allowed: " + action.prompt)
+            if value not in action.choices if action.choices else not re.fullmatch(action.accept, value): raise ValueError("That value is not allowed: " + action.prompt)
         commands = []
         for row in rows:
             for template in action.commands:
                 used = {name: value if name == "value" else row[name] for name in re.findall(r"\{(\w+)\}", template)}
-                if not all(PLAIN.fullmatch(text) for text in used.values()): raise ValueError("The device reported a name that cannot be used safely in a command. Use Raw console for this item.")
+                if not all((SPACED if name == "value" and '"{value}"' in template else PLAIN).fullmatch(text) for name, text in used.items()): raise ValueError("The device reported a name that cannot be used safely in a command. Use Raw console for this item.")
                 commands.append(template.format(**used))
         return ActionPlan(device, action, rows, value, commands)
+
+    def detail_commands(self, device, title, keys):
+        """The read command for each selected entry of a table whose settings are read on request."""
+        table = next(t for t in device.layout if t.title == title)
+        result = {}
+        for row in device.tables[title] if table.more else ():
+            if row[table.key] not in keys: continue
+            used = {name: row[name] for name in re.findall(r"\{(\w+)\}", table.more)}
+            if not all(PLAIN.fullmatch(text) for text in used.values()): raise ValueError("The device reported a name that cannot be used safely in a command.")
+            result[row[table.key]] = table.more.format(**used)
+        return result
 
     def check(self, plan, after):
         """Describe what did not take effect. Empty when proven, or when the action has no provable state."""
         action = plan.action
         if not action.prove: return []
-        key = next(t.key for t in after.layout if t.title == action.table)
         wanted = action.becomes.replace("{value}", plan.value)
+        if not action.table:
+            now = after.facts.get(action.prove, "nothing")
+            return [] if now == wanted else [f"expected {action.prove} {wanted}, read {now}"]
+        key = next(t.key for t in after.layout if t.title == action.table)
         problems = []
         for row in plan.rows:
             ident = wanted if action.prove == key else row[key]
@@ -417,24 +457,33 @@ def build(data):
             data["tables"] = [Table(**table) for table in data["tables"]]
             data["actions"] = [Action(**action) for action in data.get("actions", [])]
         except TypeError as error: raise LibraryError(str(error)) from None
-        patterns = [t.row for t in data["tables"]] + [f["pattern"] for f in data["facts"]] + [a.accept for a in data["actions"]]
-        reads += [t.command for t in data["tables"]] + [f["command"] for f in data["facts"]]
-        if isinstance(data.get("model"), dict): reads.append(data["model"]["command"]); patterns.append(data["model"]["pattern"])
+        for table in data["tables"]:
+            if not table.key or bool(table.row) == bool(table.record): raise LibraryError(f"{table.title}: needs key, and either row or record")
+            if bool(table.fields) != bool(table.record or table.more): raise LibraryError(f"{table.title}: fields go with record or more")
+        patterns = [p for t in data["tables"] for p in (t.row, t.record, *t.fields.values())] + [f["pattern"] for f in data["facts"]] + [a.accept for a in data["actions"]]
+        reads += [t.command for t in data["tables"]] + [f["command"] for f in data["facts"]] + [re.sub(r"\{\w+\}", "1", t.more) for t in data["tables"] if t.more]
+        for key in ("hostname", "model", "version"):
+            if isinstance(data.get(key), dict): reads.append(data[key]["command"]); patterns.append(data[key]["pattern"])
         base = LibraryEquipment
-    patterns += [data["fingerprint"], data["error"]] + [data[k] for k in ("hostname", "version", "model") if isinstance(data.get(k), str)]
-    try: compiled = [re.compile(p) for p in patterns]
+    patterns += [data["fingerprint"], data["error"], *([data["hide"]] if "hide" in data else [])] + [data[k] for k in ("hostname", "version", "model") if isinstance(data.get(k), str)]
+    try:
+        for pattern in patterns: re.compile(pattern)
     except re.error as error: raise LibraryError(f"Invalid pattern: {error}") from None
+    if "hide" in data and re.compile(data["hide"]).groups != 1: raise LibraryError("hide needs one group, holding the part to keep")
     for command in reads:
         if not read_only(command): raise LibraryError(f"Not a permitted read command: {command}")
     for command in data["setup"]:
         if not PAGING.fullmatch(command): raise LibraryError(f"Setup may only turn paging off: {command}")
     if base is LibraryEquipment:
-        columns = {t.title: set(pattern.groupindex) for t, pattern in zip(data["tables"], compiled)}
+        columns = {t.title: set(re.compile(t.row).groupindex) | set(t.fields) | ({t.key} if t.record else set()) for t in data["tables"]}
+        columns[""] = {f["name"] for f in data["facts"]}
         for table in data["tables"]:
+            if set(re.findall(r"\{(\w+)\}", table.more)) - set(re.compile(table.row).groupindex): raise LibraryError(f"{table.title}: more uses a value its row does not have")
             if {c for c in (table.key, table.detail, table.state) if c} - columns[table.title]: raise LibraryError(f"{table.title}: key, detail and state must be named in its row pattern")
         for action in data["actions"]:
             if action.table not in columns: raise LibraryError(f"{action.label}: unknown table {action.table}")
             used = {name for command in action.commands for name in re.findall(r"\{(\w+)\}", command)} | ({action.prove} - {""})
+            if not action.table and used - {"value", action.prove}: raise LibraryError(f"{action.label}: has no table to take values from")
             if used - columns[action.table] - ({"value"} if action.prompt else set()): raise LibraryError(f"{action.label}: uses a value its table does not have")
             if not all(c.isascii() and c.isprintable() for c in action.commands): raise LibraryError(f"{action.label}: commands must be single lines of plain text")
     return type("Library_" + data["id"], (base,), attributes)

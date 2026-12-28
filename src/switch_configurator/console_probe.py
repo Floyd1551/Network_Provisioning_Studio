@@ -30,6 +30,7 @@ def readable(data):
     """True only for real console text. A wrong speed yields high-bit bytes, NULs or a few stray characters."""
     text = clean(data.decode("latin-1"))
     if not text.strip(): return False
+    if re.search(r"\n[$#] $", text) and not text.strip("$# \n"): return True  # a bare Linux prompt on its own line
     printable = sum(c in "\n\t\b" or " " <= c <= "~" for c in text)
     if printable / len(text) < 0.95: return False
     text = text.strip()

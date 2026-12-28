@@ -68,6 +68,9 @@ class Driver:
     ssh = ""
     trunk_edits = True
 
+    def conceal(self, output): return output  # removes secrets before anything is shown or stored
+
+
     @property
     def required(self):
         return (self.version_command, self.running_command, self.status_command, self.vlan_command)

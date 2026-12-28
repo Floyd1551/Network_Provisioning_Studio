@@ -55,6 +55,22 @@ class EquipmentWindowTests(unittest.TestCase):
         self.choose("AP-LOBBY", "AP-OFFICE"); self.assertFalse(self.view.buttons["ap_rename"].isEnabled())
         self.view.section.setCurrentIndex(1); self.view.search.setText("guest"); self.assertEqual(self.view.items.count(), 1)
 
+    def test_console_server_settings_are_read_then_changed(self):
+        self.connect("lantronix_slc"); speed = lambda: self.view.buttons["port_speed"]
+        self.choose("2"); self.assertTrue(self.view.read.isVisible()); self.assertFalse(speed().isEnabled()); self.assertTrue(self.view.buttons["port_rename"].isEnabled())
+        self.view.read.click(); self.until(lambda: not self.window.busy); self.app.processEvents()
+        self.assertIn("Speed: 9600", self.view.details.toPlainText()); self.assertIn("SSH port: 3002", self.view.details.toPlainText()); self.assertEqual(self.window.status.text(), "Settings read."); self.assertTrue(speed().isEnabled())
+        with patch("switch_configurator.app.QInputDialog.getItem", return_value=("115200", True)) as asked, patch("switch_configurator.equipment_ui.ActionReview.exec", return_value=QDialog.DialogCode.Accepted): speed().click()
+        self.assertEqual(asked.call_args[0][4], 3)
+        self.until(lambda: not self.window.busy); self.assertEqual(self.window.service.transport.ports[2]["baud"], "115200")
+        self.assertIn("done and confirmed", self.window.connection_activity.text.text())
+
+    def test_ups_actions_need_no_selection(self):
+        self.connect("apc_ups"); self.assertFalse(self.view.read.isVisible()); self.assertTrue(self.view.buttons["ups_test"].isEnabled())
+        with patch("switch_configurator.equipment_ui.ActionReview.exec", return_value=QDialog.DialogCode.Accepted): self.view.buttons["ups_test"].click()
+        self.until(lambda: not self.window.busy)
+        self.assertTrue(self.window.service.transport.tested); self.assertIn("Check the equipment itself", self.window.connection_activity.text.text())
+
     def test_switching_between_device_types(self):
         self.connect("apc_rpdu"); self.connect("hpe_comware")
         self.assertEqual((self.window.workspaces.currentIndex(), self.window.ports.count()), (0, 28))

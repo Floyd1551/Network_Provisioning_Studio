@@ -1,10 +1,11 @@
+import copy
 import difflib
 import re
 from dataclasses import dataclass
 from .connected import ERROR, Links, attach, read_links
 from .vendors.library import Equipment
 from .model import ChangeSet
-from .vendors import get_driver, identify, probes
+from .vendors import conceal, get_driver, identify, probes
 
 @dataclass
 class Preview:
@@ -31,6 +32,7 @@ class Service:
     def execute(self, command, required=True):
         self.log("> " + command)
         output = self.transport.command(command)
+        if self.driver: output = self.driver.conceal(output)
         self.log(output or "(prompt returned)")
         if required and (self.driver or get_driver("cisco_ios")).is_error(output): raise RuntimeError(f"Device rejected {command}:\n{output}")
         return output
@@ -46,6 +48,7 @@ class Service:
             for command in (self.driver.version_command,) if self.driver else probes(style):
                 self.log("> " + command)
                 output = getattr(self.transport, "probe", self.transport.command)(command)
+                output = conceal(command, output)
                 self.log(output)
                 if self.driver:
                     if not self.driver.matches(output): raise ValueError(f"Device identity does not match selected {self.driver.label}.")
@@ -100,7 +103,6 @@ class Service:
         return device
 
     def preview(self, changes):
-        import copy
         changes = copy.deepcopy(changes)
         device = self.discover()
         generated = self.driver.commands(changes, device)
@@ -155,22 +157,39 @@ class Service:
         finally:
             self.log = original_log
 
+    def details(self, device, title, keys):
+        """Read the settings of selected entries that the first discovery left out."""
+        table = next(t for t in device.layout if t.title == title)
+        device = copy.deepcopy(device)
+        for key, command in self.driver.detail_commands(device, title, keys).items():
+            values = table.values(self.execute(command))
+            if not any(values.values()): raise RuntimeError(f"The answer to {command} was not recognized. Use Raw console for this item.")
+            next(row for row in device.tables[title] if row[table.key] == key).update(values)
+        return device
+
     def act(self, plan):
         """Carry out one reviewed equipment action, and read the device again to see whether it worked."""
         if self.driver is None or self.driver.id != plan.device.driver_id: raise RuntimeError("This change belongs to another device; review it again.")
         self.log("[stage] Checking that nothing has changed…")
-        key = next(t.key for t in plan.device.layout if t.title == plan.action.table)
-        now = {row[key]: row for row in self.discover().tables[plan.action.table]}
-        columns = {name for command in plan.action.commands for name in re.findall(r"\{(\w+)\}", command)} - {"value"} | {plan.action.prove or key}
+        title = plan.action.table
+        if title:
+            key = next(t.key for t in plan.device.layout if t.title == title)
+            keys = [row[key] for row in plan.rows]
+            now = {row[key]: row for row in self.details(self.discover(), title, keys).tables[title]}
+            columns = {name for command in plan.action.commands for name in re.findall(r"\{(\w+)\}", command)} - {"value"} | {plan.action.prove or key}
+        else: key, keys, now, columns = "", [], {}, set()
+        fresh = plan.device if title else self.discover()
+        changed = not title and (fresh.hostname != plan.device.hostname or fresh.facts.get(plan.action.prove) != plan.device.facts.get(plan.action.prove))
         # Counters such as connected clients may move; only what the command relies on must be the same.
-        if any(row[key] not in now or any(now[row[key]][c] != row[c] for c in columns) for row in plan.rows): raise RuntimeError("The device changed since you reviewed this. Nothing was sent; refresh and review again.")
-        path = self.store.begin(plan.device, ChangeSet({row[key]: {plan.action.label: plan.value} for row in plan.rows}), plan.commands)
+        if changed or title and any(row[key] not in now or any(now[row[key]][c] != row[c] for c in columns) for row in plan.rows): raise RuntimeError("The device changed since you reviewed this. Nothing was sent; refresh and review again.")
+        path = self.store.begin(plan.device, ChangeSet({row.get(key, "device"): {plan.action.label: plan.value} for row in plan.rows}), plan.commands)
         transcript, original, after = [], self.log, None
         def capture(text): transcript.append(text); original(text)
         self.log = capture
         try:
             for command in plan.commands: self.execute(command)
             after = self.discover()
+            if title and plan.action.prove != key: after = self.details(after, title, keys)
             problems = self.driver.check(plan, after)
             if problems: raise RuntimeError("The device accepted the command, but its state does not show the change:\n" + "\n".join(problems))
         except Exception as error:

@@ -39,7 +39,10 @@ JUNOS = r"([\w.-]+@[\w.-]+)>"
 ANGLE = r"<([\w.-]+)>"
 PAREN = r"\(([^()\n]+)\) >"
 APC = r"((?i:apc))>"
-READY = ("junos", "exos", "hash", "angle", "paren", "apc")
+CYBERPOWER = r"((?i:CyberPower)) >"
+BRACKET = r"\[([\w.-]+)\]>"
+SHELL = r"((?:(?:[\w.-]+@)?[\w.-]+:[~/]\S* ?)?[$#])"  # a Linux prompt, often just "$" or "#"
+READY = ("junos", "exos", "hash", "angle", "paren", "apc", "cyberpower", "bracket", "shell")
 EXOS = r"\*?\s*(?:Slot-\d+\s+)?([\w.-]+)\.\d+\s+#"
 
 
@@ -48,14 +51,14 @@ def console_state(output):
     if re.search(r"\[yes/no\]:?\s*$", output, re.I): return "setup", ""
     if re.search(r"press\s+(?:<?return>?|<?enter>?|any key)[^\n]*\s*$", output, re.I): return "gate", ""
     line = output.rsplit("\n", 1)[-1].strip()
-    for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH), ("angle", ANGLE), ("paren", PAREN), ("apc", APC)):
+    for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH), ("angle", ANGLE), ("paren", PAREN), ("apc", APC), ("cyberpower", CYBERPOWER), ("bracket", BRACKET), ("shell", SHELL)):
         match = re.fullmatch(pattern, line)
         if match and not (style == "hash" and set(match[1]) <= set("-_.")): return style, match[1]
     if re.fullmatch(r"\S.*?\((?:config|conf|vlan|eth)[^)\n]*\)#|[\w.-]+@[\w.-]+#", line): return "config", ""
     match = re.fullmatch(rf"({NAME})>", line)
     if match: return "user", match[1]
     if re.search(r"password(?: for [^\n:]*)?\s*:$", line, re.I): return "password", ""
-    match = re.search(r"(?:([\w.-]+) )?\b(?:user ?name|login|user)\s*:$", line, re.I)
+    match = re.search(r"(?:([\w.-]+) )?\b(?:user ?name|login ?name|login|user)\s*:$", line, re.I)
     if match: return "username", match[1] or ""
     return None, ""
 
@@ -64,6 +67,7 @@ class SerialTransport:
     simulated = False
     boot_quiet, boot_retry, boot_limit = 4, 5, 600
     response_limit = 900
+    page_pause = 0.7
 
     def __init__(self, port, baud=9600, timeout=20, login=None, preferred=None):
         """baud=None finds the speed. login(LoginRequest) returns a Login, or None when the user cancels."""
@@ -224,7 +228,7 @@ class SerialTransport:
     def _read_prompt(self, limit=None):
         """Read to the prompt. Without a limit, long output may continue while data keeps arriving."""
         start = last = time.monotonic()
-        output = ""
+        output, page = "", 0
         while time.monotonic() - start < (limit or self.response_limit) and time.monotonic() - last < (limit or self.timeout):
             if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
             chunk = self.serial.read(max(1, self.serial.in_waiting))
@@ -237,9 +241,18 @@ class SerialTransport:
             elif self.prompt_style == "angle": pattern = rf"(?:<{host}>|\[[~*]?{host}(?:-[^\]\n]+)?\])"
             elif self.prompt_style == "paren": pattern = rf"\({host}\) >"
             elif self.prompt_style == "apc": pattern = host + ">"
+            elif self.prompt_style == "cyberpower": pattern = host + " >"
+            elif self.prompt_style == "bracket": pattern = rf"\[{host}\]>"
+            elif self.prompt_style == "shell": pattern = host
             else: pattern = host + r"(?:\((?:config|conf|vlan|eth)[^)\n]*\))?#"
             if re.search(r"(?:^|\n)" + pattern + r"[ \t]*$", output):
                 return output
+            # Lantronix stops after a screen of text and waits for Space. Its manual does not say what it shows meanwhile.
+            if self.prompt_style == "bracket" and not chunk and time.monotonic() - last >= self.page_pause and output.count("\n") - page >= 20:
+                output = re.sub(r"[^\n]*$", "", output)
+                page, last = output.count("\n"), time.monotonic()
+                self.serial.write(b" ")
+                continue
             pager = r"--\s*[Mm][Oo][Rr][Ee]\s*--|---\(more[^)]*\)---|Press <SPACE> to continue|More: <space>,[^\n]*?<return>"
             if re.search(pager, output):
                 if not self.allow_paging: raise RuntimeError("Paging detected; response is incomplete. Reconnect after disabling paging.")
@@ -268,7 +281,7 @@ class SerialTransport:
         output = re.sub(r"(?i), next page: Space, next line: [^,\n]*, quit: Control-C", "", output)
         lines = output.splitlines()
         if lines and lines[0].strip() == command: lines.pop(0)
-        if lines and lines[-1].strip().endswith(("#", ">", "]")): lines.pop()
+        if lines and lines[-1].strip().endswith(("#", ">", "]", "$")): lines.pop()
         # Junos emits edit context immediately before the configuration prompt.
         if self.prompt_style == "junos":
             lines = [line for line in lines if not re.fullmatch(r"\[edit[^\]]*\]|\{(?:master|backup)(?::\d+)?\}", line.strip())]

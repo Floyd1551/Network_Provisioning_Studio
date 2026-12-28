@@ -1,0 +1,89 @@
+# CyberPower battery backups with an RMCARD205 / RMCARD305 network card.
+# Turning the UPS output off is deliberately left out; it cuts power to everything attached.
+id = "cyberpower_ups"
+label = "CyberPower battery backup"
+kind = "power"
+prompt = "cyberpower"
+identify = "ups info show"
+fingerprint = '(?m)^\s*UPS information\s*$'
+hostname = { command = "sys show", pattern = '(?m)^\s*Name:[ \t]*(\S.*?)\s*$' }
+model = '(?m)^\s*Model:[ \t]*(\S.*?)\s*$'
+version = { command = "sys show", pattern = '(?m)^\s*Firmware Version:[ \t]*(\S+)' }
+setup = []
+error = '(?im)^\s*(?:\[?\^\]?\s*$|Command not found|Parameter Error)'
+persistence = "Changes take effect immediately."
+
+[[facts]]
+name = "Name"
+command = "sys show"
+pattern = '(?m)^\s*Name:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Location"
+command = "sys show"
+pattern = '(?m)^\s*Location:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Power rating"
+command = "ups info show"
+pattern = '(?m)^\s*Load Power:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Replace battery by"
+command = "ups info show"
+pattern = '(?m)^\s*Next Battery Replacement Date:[ \t]*(\S.*?)\s*$'
+
+[[tables]]
+title = "Battery"
+command = "upsbatt show"
+row = '^\s*(?P<reading>[A-Z][^:]*?):[ \t]*(?P<value>\S.*?)\s*$'
+key = "reading"
+detail = "value"
+
+[[tables]]
+title = "Output"
+command = "ups output show"
+row = '^\s*(?P<reading>[A-Z][^:]*?):[ \t]*(?P<value>\S.*?)\s*$'
+key = "reading"
+detail = "value"
+
+[[tables]]
+title = "Input"
+command = "ups input show"
+row = '^\s*(?P<reading>[A-Z][^:]*?):[ \t]*(?P<value>\S.*?)\s*$'
+key = "reading"
+detail = "value"
+
+[[tables]]
+title = "About this UPS"
+command = "ups info show"
+row = '^\s*(?P<item>[A-Z][^:]*?):[ \t]*(?P<value>\S.*?)\s*$'
+key = "item"
+detail = "value"
+
+[[actions]]
+id = "ups_rename"
+label = "Rename UPS…"
+table = ""
+commands = ["sys name {value}"]
+prompt = "New name (letters, numbers, dots, underscores and hyphens)"
+accept = '[A-Za-z0-9][\w.-]{0,30}'
+prove = "Name"
+becomes = "{value}"
+
+[[actions]]
+id = "ups_location"
+label = "Set location…"
+table = ""
+commands = ["sys location {value}"]
+prompt = "Location (letters, numbers, dots, underscores and hyphens)"
+accept = '[A-Za-z0-9][\w.-]{0,30}'
+prove = "Location"
+becomes = "{value}"
+
+[[actions]]
+id = "ups_test"
+label = "Run battery test"
+table = ""
+commands = ["upsbatt test"]
+warning = "The UPS runs on its battery for a few seconds. If the battery is failing, attached equipment could lose power."

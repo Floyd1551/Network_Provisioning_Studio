@@ -1,0 +1,97 @@
+# Lantronix SLC console managers. Port settings are long, so each port's are read when asked for.
+id = "lantronix_slc"
+label = "Lantronix SLC console server"
+kind = "console"
+prompt = "bracket"
+identify = "show deviceport names"
+fingerprint = 'Current Device Port\s*Names'
+hostname = { command = "show network port 1 host", pattern = '(?m)^\s*Hostname:[ \t]*(\S+)' }
+model = { command = "admin version", pattern = '(?im)^\s*Model(?: Number)?:[ \t]*(\S.*?)\s*$' }
+version = { command = "admin version", pattern = '(?im)\bversion:?[ \t]*(\d\S*)' }
+setup = []
+error = '(?im)^\s*(?:Error\b|Invalid\b|Unknown\b|Unrecognized\b|Syntax\b|Incomplete\b|Missing\b)'
+persistence = "Changes take effect immediately."
+
+[[tables]]
+title = "Serial ports"
+command = "show deviceport names"
+row = '(?<!\S)0?(?P<port>\d{1,2}) - (?P<name>\S.*?)(?=\s+\d{2} - |\s*$)'
+many = true
+key = "port"
+detail = "name"
+more = "show deviceport port {port}"
+[tables.fields]
+speed = 'Baud Rate:[ \t]*(\d+)'
+data_bits = 'Data Bits:[ \t]*(\d)'
+parity = 'Parity:[ \t]*(\w+)'
+stop_bits = 'Stop Bits:[ \t]*(\d)'
+flow_control = 'Flow Control:[ \t]*(\S+)'
+ssh = 'SSH:[ \t]*(\w+)'
+ssh_port = 'SSH Port:[ \t]*(\d+)'
+telnet = 'Telnet:[ \t]*(\w+)'
+telnet_port = 'Telnet Port:[ \t]*(\d+)'
+
+[[actions]]
+id = "port_rename"
+label = "Rename port…"
+table = "Serial ports"
+commands = ["set deviceport port {port} name {value}"]
+prompt = "New name (letters, numbers, dots, underscores and hyphens)"
+accept = '[A-Za-z0-9][\w.-]{0,30}'
+prove = "name"
+becomes = "{value}"
+
+[[actions]]
+id = "port_speed"
+label = "Change speed…"
+table = "Serial ports"
+commands = ["set deviceport port {port} baud {value}"]
+prompt = "Speed in baud"
+choices = ["1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200"]
+prove = "speed"
+becomes = "{value}"
+warning = "Anyone using this port's console may be interrupted."
+
+[[actions]]
+id = "port_data_bits"
+label = "Change data bits…"
+table = "Serial ports"
+commands = ["set deviceport port {port} databits {value}"]
+prompt = "Data bits"
+choices = ["7", "8"]
+prove = "data_bits"
+becomes = "{value}"
+warning = "Anyone using this port's console may be interrupted."
+
+[[actions]]
+id = "port_parity"
+label = "Change parity…"
+table = "Serial ports"
+commands = ["set deviceport port {port} parity {value}"]
+prompt = "Parity"
+choices = ["none", "odd", "even"]
+prove = "parity"
+becomes = "{value}"
+warning = "Anyone using this port's console may be interrupted."
+
+[[actions]]
+id = "port_stop_bits"
+label = "Change stop bits…"
+table = "Serial ports"
+commands = ["set deviceport port {port} stopbits {value}"]
+prompt = "Stop bits"
+choices = ["1", "2"]
+prove = "stop_bits"
+becomes = "{value}"
+warning = "Anyone using this port's console may be interrupted."
+
+[[actions]]
+id = "port_flow_control"
+label = "Change flow control…"
+table = "Serial ports"
+commands = ["set deviceport port {port} flowcontrol {value}"]
+prompt = "Flow control"
+choices = ["none", "xon/xoff", "rts/cts"]
+prove = "flow_control"
+becomes = "{value}"
+warning = "Anyone using this port's console may be interrupted."

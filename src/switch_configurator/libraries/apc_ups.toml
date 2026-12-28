@@ -1,0 +1,95 @@
+# APC / Schneider battery backups with a network management card (AP963x, AP964x and built-in cards).
+# Turning the UPS output off is deliberately left out; it cuts power to everything attached.
+id = "apc_ups"
+label = "APC battery backup"
+kind = "power"
+prompt = "apc"
+identify = "detstatus -all"
+fingerprint = '(?m)^\s*(?:Status of UPS|Runtime Remaining):'
+hostname = { command = "system", pattern = '(?m)^\s*(?:System )?Name\s*:[ \t]*(\S.*?)\s*$' }
+model = { command = "upsabout", pattern = '(?m)^\s*Model:[ \t]*(\S.*?)\s*$' }
+version = { command = "upsabout", pattern = '(?m)^\s*(?:UPS )?Firmware Revision:[ \t]*(\S.*?)\s*$' }
+setup = []
+error = '(?m)^\s*E1\d\d\b'
+persistence = "Changes take effect immediately."
+
+[[facts]]
+name = "Name"
+command = "system"
+pattern = '(?m)^\s*(?:System )?Name\s*:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Location"
+command = "system"
+pattern = '(?m)^\s*(?:System )?Location\s*:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Status"
+command = "detstatus -all"
+pattern = '(?m)^\s*Status of UPS:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Battery charge"
+command = "detstatus -all"
+pattern = '(?m)^\s*Battery State Of Charge:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Runtime left"
+command = "detstatus -all"
+pattern = '(?m)^\s*Runtime Remaining:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Load"
+command = "detstatus -all"
+pattern = '(?m)^\s*Output Watts Percent:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Replace battery by"
+command = "detstatus -all"
+pattern = '(?m)^\s*Next Battery Replacement Date:[ \t]*(\S.*?)\s*$'
+
+[[facts]]
+name = "Last self-test"
+command = "detstatus -all"
+pattern = '(?m)^\s*Self-Test Result:[ \t]*(\S.*?)\s*$'
+
+[[tables]]
+title = "Status"
+command = "detstatus -all"
+row = '^\s*(?!E\d{3}:)(?P<reading>[A-Z][^:]*?):[ \t]*(?P<value>\S.*?)\s*$'
+key = "reading"
+detail = "value"
+
+[[tables]]
+title = "About this UPS"
+command = "upsabout"
+row = '^\s*(?!E\d{3}:)(?P<item>[A-Z][^:]*?):[ \t]*(?P<value>\S.*?)\s*$'
+key = "item"
+detail = "value"
+
+[[actions]]
+id = "ups_rename"
+label = "Rename UPS…"
+table = ""
+commands = ['system -n "{value}"']
+prompt = "New name (letters, numbers, spaces, dots, underscores and hyphens)"
+accept = '[A-Za-z0-9][\w .-]{0,30}'
+prove = "Name"
+becomes = "{value}"
+
+[[actions]]
+id = "ups_location"
+label = "Set location…"
+table = ""
+commands = ['system -l "{value}"']
+prompt = "Location (letters, numbers, spaces, dots, underscores and hyphens)"
+accept = '[A-Za-z0-9][\w .-]{0,30}'
+prove = "Location"
+becomes = "{value}"
+
+[[actions]]
+id = "ups_test"
+label = "Run self-test"
+table = ""
+commands = ["ups -s start"]
+warning = "The UPS runs on its battery for a few seconds. If the battery is failing, attached equipment could lose power."

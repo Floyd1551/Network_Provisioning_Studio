@@ -8,11 +8,12 @@ from .model import natural_key
 KEY = Qt.ItemDataRole.UserRole
 
 
-def words(name): return name.replace("_", " ").capitalize()
+def words(name): return name.replace("_", " ").capitalize().replace("Ssh", "SSH")
 
 
 class EquipmentView(QWidget):
     requested = Signal(str, list)  # action id, selected keys
+    wanted = Signal(str, list)  # table title, selected keys whose settings should be read
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -33,6 +34,8 @@ class EquipmentView(QWidget):
         title = QLabel("DETAILS"); title.setObjectName("eyebrow"); self.side.addWidget(title)
         self.details = QPlainTextEdit(); self.details.setReadOnly(True); self.side.addWidget(self.details)
         self.buttons = {}
+        self.read = QPushButton("Read settings"); self.read.setVisible(False); self.side.addWidget(self.read)
+        self.read.clicked.connect(lambda: self.wanted.emit(self.table().title, self.keys()))
         splitter.addWidget(side); splitter.setSizes([1010, 300])
         self.note = QLabel(); self.note.setObjectName("muted"); self.note.setWordWrap(True); layout.addWidget(self.note)
 
@@ -84,8 +87,11 @@ class EquipmentView(QWidget):
         else: lines = ["Select an item to see its details.", ""] + [f"{k}: {v}" for k, v in self.device.facts.items()]
         self.details.setPlainText("\n".join(lines))
         for action in self.device.actions:
-            self.buttons[action.id].setVisible(action.table == table.title)
-            self.buttons[action.id].setEnabled(len(keys) == 1 if action.prompt else bool(keys))
+            self.buttons[action.id].setVisible(action.table in ("", table.title))
+            unread = bool(table.more) and action.prove in table.fields and not all(row[action.prove] for row in rows)
+            self.buttons[action.id].setEnabled(not action.table or (not unread and (len(keys) == 1 if action.prompt else bool(keys))))
+            self.buttons[action.id].setToolTip("Read this item's settings first." if action.table and rows and unread else "")
+        self.read.setVisible(bool(table.more)); self.read.setEnabled(bool(keys))
 
 
 class ActionReview(QDialog):
@@ -94,8 +100,8 @@ class ActionReview(QDialog):
         self.setWindowTitle("Review change"); self.setMinimumWidth(560)
         layout = QVBoxLayout(self)
         title = QLabel(plan.action.label.rstrip("…")); title.setObjectName("brand"); layout.addWidget(title)
-        table = next(t for t in plan.device.layout if t.title == plan.action.table)
-        names = [row[table.key] + (f" ({row[table.detail]})" if table.detail and row[table.detail] != row[table.key] else "") for row in plan.rows]
+        table = next((t for t in plan.device.layout if t.title == plan.action.table), None)
+        names = ["the whole device"] if table is None else [row[table.key] + (f" ({row[table.detail]})" if table.detail and row[table.detail] != row[table.key] else "") for row in plan.rows]
         for text, style in ((f"{plan.device.hostname} • {plan.device.platform} • {'SIMULATED' if simulated else 'LIVE'}", ""), ("Applies to: " + ", ".join(names), ""), (plan.action.warning, "color:#ffb071")):
             if text: line = QLabel(text); line.setTextFormat(Qt.TextFormat.PlainText); line.setWordWrap(True); line.setStyleSheet(style); layout.addWidget(line)
         layout.addWidget(QLabel("These commands will be sent:"))

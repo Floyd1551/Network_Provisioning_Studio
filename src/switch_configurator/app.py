@@ -373,6 +373,7 @@ class Window(QMainWindow):
         from .equipment_ui import EquipmentView
         self.equipment = EquipmentView()
         self.equipment.requested.connect(self.equipment_action)
+        self.equipment.wanted.connect(self.equipment_details)
         self.workspaces = QStackedWidget(); self.workspaces.addWidget(workspace); self.workspaces.addWidget(self.equipment)
         self.tabs.addTab(self.workspaces, "Device workspace")
         console = QWidget()
@@ -832,13 +833,26 @@ class Window(QMainWindow):
         self.inventory.setPlainText("\n\n".join(f"> {cmd}\n{output}" for cmd, output in device.evidence.items()))
         self.render_ports()
 
+    def equipment_details(self, title, keys):
+        if self.busy or not keys or not isinstance(self.device, Equipment): return
+        def done(device):
+            self.device = device
+            self.show_device(device); self.connection_activity.end(self.ready_text); self.status.setText("Settings read.")
+        device = self.device
+        self.run_device("Reading settings…", lambda: self.service.details(device, title, keys), done)
+
     def equipment_action(self, action_id, keys):
         """Review one library action, then send it and read the device again."""
         if self.busy or not isinstance(self.device, Equipment): return
         from .equipment_ui import ActionReview
         action, value = next(a for a in self.device.actions if a.id == action_id), ""
         if action.prompt:
-            value, ok = QInputDialog.getText(self, action.label.rstrip("…"), action.prompt)
+            title = action.label.rstrip("…")
+            if action.choices:
+                table = next(t for t in self.device.layout if t.title == action.table)
+                now = next((row.get(action.prove, "") for row in self.device.tables[action.table] if row[table.key] in keys), "")
+                value, ok = QInputDialog.getItem(self, title, action.prompt, action.choices, action.choices.index(now) if now in action.choices else 0, False)
+            else: value, ok = QInputDialog.getText(self, title, action.prompt)
             if not ok: return
         try: plan = self.service.driver.plan(self.device, action_id, keys, value.strip())
         except ValueError as error:
@@ -847,7 +861,7 @@ class Window(QMainWindow):
         if ActionReview(plan, self.service.transport.simulated, self).exec() != QDialog.DialogCode.Accepted: return
         def done(device):
             self.discovered(device); self.update_history()
-            self.connection_activity.end(action.label.rstrip("…") + (": done and confirmed." if action.prove else ": sent. Check the equipment itself."))
+            self.connection_activity.end(action.label.rstrip("…") + (": done and confirmed." if plan.action.prove else ": sent. Check the equipment itself."))
         self.run(action.label.rstrip("…") + "…", lambda: self.service.act(plan), done)
 
     def refresh(self):

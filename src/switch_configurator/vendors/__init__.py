@@ -37,6 +37,13 @@ def probes(style=None):
     return tuple(dict.fromkeys((CLASSIC if style in ("hash", "junos", "exos") else ()) + tuple(extra)))
 
 
+def conceal(command, output):
+    """Hide secrets in an identity probe's answer, before the platform is known."""
+    for cls in everything().values():
+        if cls.prompt and cls.version_command == command: output = cls().conceal(output)
+    return output
+
+
 def get_driver(driver_id):
     try: return everything()[driver_id]()
     except KeyError: raise ValueError(f"Unsupported platform: {driver_id}") from None

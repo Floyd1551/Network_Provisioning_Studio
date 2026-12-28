@@ -378,5 +378,95 @@ class SmallBusinessDemo(SwitchDemo):
         else: return self.errors
 
 
-DEMOS = {"hpe_comware": ComwareDemo, "cisco_aireos": WirelessDemo, "apc_rpdu": PowerDemo, "hp_procurve": ProCurveDemo, "ruckus_fastiron": FastIronDemo,
+class UpsDemo:
+    simulated, prompt_style = True, "apc"
+
+    def __init__(self): self.sent, self.name, self.location, self.tested = [], "LAB-UPS", "Rack 1", False
+    def connect(self): pass
+    def close(self): pass
+
+    def command(self, command):
+        self.sent.append(command)
+        ok = "E000: Success\n"
+        if command == "detstatus -all":
+            return ok + ("Status of UPS: Online - Green Mode\nLast Transfer: None\nInput Status: Acceptable\nNext Battery Replacement Date: 04/03/2027\nRuntime Remaining: 1 hr 26 min 0 sec\nBattery State Of Charge: 100.0 %\n"
+                         "Output Voltage: 122.4 VAC\nOutput Frequency: 60.0 Hz\nOutput Watts Percent: 20.1 %\nOutput VA Percent: 16.2 %\nOutput Current: 1.91 A\nInput Voltage: 122.4 VAC\nInput Frequency: 60.0 Hz\n"
+                         "Battery Voltage: 27.0 VDC\nBattery Temperature: 30.6 C, 87.0 F\nSelf-Test Result: Passed via management device\nSelf-Test Date: 11/01/2026")
+        if command == "upsabout": return ok + "Model: Smart-UPS 1500\nSKU: SMT1500\nSerial Number: SIMULATED1\nFirmware Revision: UPS 09.3 (ID18)\nManufacture Date: 07/27/2024\nApparent Power Rating: 1440 VA\nReal Power Rating: 1000 W\nBattery SKU: RBC7"
+        if command == "system": return ok + f"Name: {self.name}\nLocation: {self.location}\nContact: Unknown"
+        if m := re.fullmatch(r'system -(n|l) "(.+)"', command): setattr(self, "name" if m[1] == "n" else "location", m[2]); return "E000: Success"
+        if command == "ups -s start": self.tested = True; return "E000: Success"
+        return "E101: Command Not Found"
+
+
+class CyberPowerDemo:
+    simulated, prompt_style = True, "cyberpower"
+
+    def __init__(self): self.sent, self.name, self.location, self.tested = [], "LAB-CYBER", "Server-Room", False
+    def connect(self): pass
+    def close(self): pass
+
+    def command(self, command):
+        self.sent.append(command)
+        if command == "ups info show": return "UPS information\n      Model: OL1000XL\n      Voltage Rating: 100V\n      Working Frequency: 40~70 Hz\n      Power Rating: 1000 VA\n      Load Power: 900 Watts\n      Next Battery Replacement Date:\n      Extended Battery Pack: 4"
+        if command == "ups input show": return "Input information\n      Status: Normal\n      Voltage: 119.5 V"
+        if command == "ups output show": return "Output information\n      Status: Normal\n      Load: 23 %"
+        if command == "upsbatt show": return "Battery information\n      Status: Normal\n      Remaining Capacity: 100 %\n      Remaining Runtime: 48 min"
+        if command == "sys show": return f"      Name: {self.name}\n      Location: {self.location}\n      Contact: Administrator\n      Model: RMCARD205 (305)\n      Hardware Version: 1.1\n      Firmware Version: 1.0.3"
+        if m := re.fullmatch(r"sys (name|location) (\S+)", command): setattr(self, m[1], m[2]); return ""
+        if command == "upsbatt test": self.tested = True; return ""
+        return "      ^\nCommand not found"
+
+
+class OpengearDemo:
+    simulated, prompt_style = True, "shell"
+
+    def __init__(self):
+        self.sent, self.applied = [], 0
+        self.ports = {n: dict(charsize="8", flowcontrol="None", label=f"Port {n}", mode="portmanager", parity="None", pinout="X2", speed="9600", stop="1") for n in range(1, 17)}
+        for n, name in ((1, "Core switch"), (2, "Firewall"), (3, "Router")): self.ports[n]["label"] = name
+        self.ports[2]["speed"] = "115200"; self.ports[3]["password"] = "hunter2"
+
+    def connect(self): pass
+    def close(self): pass
+
+    def command(self, command):
+        self.sent.append(command)
+        if command == "config -g config.ports": return "\n".join(f"config.ports.port{n}.{k} {v}" for n in sorted(self.ports, key=str) for k, v in sorted(self.ports[n].items()))
+        if command == "config -g config.system.name": return "config.system.name LAB-CONSOLE"
+        if command == "cat /etc/version": return "OpenGear/IM72xx Version 4.13.1 0b1a2c3d -- Tue Jan 1 00:00:00 UTC 2024"
+        if m := re.fullmatch(r'config -s config\.ports\.port(\d+)\.(\w+)=("?)([^"]+)\3', command): self.ports[int(m[1])][m[2]] = m[4]; return ""
+        if command == "config -r serialconfig": self.applied += 1; return "- Configurator 'serialconfig' ran in 0 seconds."
+        return f"-bash: {command.split()[0]}: command not found"
+
+
+class LantronixDemo:
+    simulated, prompt_style, host = True, "bracket", "LAB-SLC"
+
+    def __init__(self):
+        self.sent = []
+        self.ports = {n: dict(name=f"Port-{n}", baud="9600", databits="8", parity="none", stopbits="1", flowcontrol="xon/xoff") for n in range(1, 17)}
+        self.ports[1]["name"], self.ports[7]["name"] = "Core-switch", "SLC -251"
+
+    def connect(self): pass
+    def close(self): pass
+
+    def command(self, command):
+        self.sent.append(command)
+        if command == "show deviceport names":
+            return "___Current Device Port Names___________________________________________________\n" + "\n".join(f"{n:02} - {self.ports[n]['name']:<30} {n + 8:02} - {self.ports[n + 8]['name']}" for n in range(1, 9))
+        if command == "show network port 1 host": return f"___Current Hostname Settings___________________________________________________\nHostname: {self.host}\nDomain: <none>"
+        if command == "admin version": return "Model Number: SLC 16\nFirmware Version: 7.5"
+        if (m := re.fullmatch(r"show deviceport port (\d+)", command)) and int(m[1]) in self.ports:
+            p = self.ports[int(m[1])]
+            return (f"___Current Device Port Settings________________________________________________\nNumber: {m[1]} Name: {p['name']}\nModem Settings-------------------Data Settings----------IP Settings---------\n"
+                    f"Modem State: disabled             Baud Rate: {p['baud']:<13}Telnet: disabled\nModem Mode: text                  Data Bits: {p['databits']:<13}Telnet Port: 20{int(m[1]):02}\nTimeout Logins: disabled          Stop Bits: {p['stopbits']:<13}SSH: enabled\n"
+                    f"Local IP: negotiate               Parity: {p['parity']:<16}SSH Port: 30{int(m[1]):02}\nRemote IP: negotiate              Flow Control: {p['flowcontrol']} IP: <none>\nAuthentication: PAP               Logins: disabled\n"
+                    + "\n".join(f"Dial-out setting {i}: <none>" for i in range(24)) + "\nMax size of files: 2048")
+        if (m := re.fullmatch(r"set deviceport port (\d+) (\w+) (\S+)", command)) and int(m[1]) in self.ports and m[2] in self.ports[1]:
+            self.ports[int(m[1])][m[2]] = m[3]; return "Device Port settings successfully updated."
+        return "Invalid command"
+
+
+DEMOS = {"hpe_comware": ComwareDemo, "cisco_aireos": WirelessDemo, "apc_rpdu": PowerDemo, "apc_ups": UpsDemo, "cyberpower_ups": CyberPowerDemo, "opengear": OpengearDemo, "lantronix_slc": LantronixDemo, "hp_procurve": ProCurveDemo, "ruckus_fastiron": FastIronDemo,
          "huawei_vrp": HuaweiDemo, "cisco_smb": SmallBusinessDemo}

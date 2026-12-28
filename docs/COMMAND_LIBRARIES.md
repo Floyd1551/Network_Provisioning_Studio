@@ -9,7 +9,7 @@ Start by copying `apc_rpdu.toml` (equipment) or `hpe_comware.toml` (a switch) an
 | Entry | Meaning |
 | --- | --- |
 | `kind` | `switch` uses the front panel. `wireless`, `power`, `console` and `other` use cards and actions. |
-| `prompt` | `hash` (`NAME#`), `angle` (`<NAME>`), `paren` (`(NAME) >`) or `apc` (`apc>`). Another prompt style needs a program change. |
+| `prompt` | `hash` (`NAME#`), `angle` (`<NAME>`), `paren` (`(NAME) >`) `apc` (`apc>`), `cyberpower` (`CyberPower >`), `bracket` (`[NAME]>`) or `shell` (a Linux `$` or `#`). Another prompt style needs a program change. |
 | `identify`, `fingerprint` | The command sent first, and a pattern found only in this family's answer. |
 | `setup` | Commands that turn paging off. Nothing else is accepted. |
 | `error` | A pattern that means the device refused a command. |
@@ -19,9 +19,21 @@ Start by copying `apc_rpdu.toml` (equipment) or `hpe_comware.toml` (a switch) an
 
 **Safety rules**
 
-- Read commands must start with `show`, `display`, `about`, `prodInfo`, `olStatus`, `phReading` or `devReading`, and cannot contain `|`, `>` or `;`.
+- Read commands must start with `show`, `display`, `about`, `prodInfo`, `olStatus`, `phReading`, `devReading`, `detstatus` or `upsabout`, and cannot contain `|`, `>` or `;`. A few others, such as `config -g config.ports` and `ups info show`, are permitted only in that exact form.
 - Change commands are always shown for approval before they are sent. A library still decides what those commands are, so only use files you trust.
 - Do not use an action whose command asks a yes/no question. The app does not answer it, and the action will fail.
+
+**More options for equipment**
+
+| Entry | Meaning |
+| --- | --- |
+| `record`, `fields` | For entries that span several lines. `record` captures which entry a line belongs to; each field has its own pattern. See `opengear.toml`. |
+| `many = true` | Several entries share one line. |
+| `more`, `fields` | A command that reads one entry's settings when the user chooses **Read settings**. See `lantronix_slc.toml`. |
+| `choices` | The only values an action accepts, shown as a list. |
+| `table = ""` | An action for the whole device. `prove` then names a fact. |
+| `"{value}"` | A value inside double quotes in the command may contain spaces. |
+| `hide` | A pattern for secrets. Everything after its one group is replaced with `(hidden)` before it is shown or stored. |
 
 **Switches that list ports under VLANs**
 
@@ -53,4 +65,9 @@ Some brands write `vlan 10` and then `untagged 1-12`, instead of naming the VLAN
 | Cisco AireOS wireless controllers | Access points, wireless networks, ports | Turn a network on or off; rename an access point. Not saved to startup. |
 | APC rack PDUs (AP8xxx firmware) | Outlets, load by phase, total power | Turn outlets on, off, or restart them |
 
-Both connect by console cable only and are untested on hardware. Catalyst 9800 wireless controllers run IOS-XE and are not covered.
+| APC battery backups (network cards) | Status, battery, load, model details | Name, location, self-test |
+| CyberPower battery backups (RMCARD205/305) | Battery, input, output, model details | Name, location, battery test |
+| Opengear console servers (ACM7000, CM7100, IM7200 and older) | Serial ports and their settings | Port name, speed, data bits, stop bits |
+| Lantronix SLC console servers | Serial ports; each port's settings when asked for | Port name, speed, data bits, parity, stop bits, flow control |
+
+All connect by console cable only and are untested on hardware. Turning off a UPS is left out on purpose. Opengear OM1200, OM2200 and CM8100 are not covered. Catalyst 9800 wireless controllers run IOS-XE and are not covered.
