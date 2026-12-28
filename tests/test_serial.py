@@ -45,7 +45,7 @@ class SerialTests(unittest.TestCase):
 
     def test_login_states_provide_specific_console_instructions(self):
         for data, expected in ((b'Username:', 'username'), (b'PASSWORD:', 'password'),
-                               (b'Switch>', 'enable'), (b'Switch(config)#', 'Ctrl+Z')):
+                               (b'Switch>', 'enable'), (b'Switch(config)#', r'Ctrl\+Z')):
             fake = FakeSerial([data])
             with self.subTest(data=data), patch('serial.Serial', return_value=fake):
                 transport = SerialTransport('COM3', timeout=0.01)

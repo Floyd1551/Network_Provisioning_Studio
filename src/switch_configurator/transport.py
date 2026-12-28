@@ -1,7 +1,10 @@
 """Synchronous transports. The GUI runs these exclusively on a worker thread."""
+from dataclasses import dataclass
 import re
+import threading
 import time
 from typing import Protocol
+from .console_probe import Cancelled, clean, detect_baud
 from .driver import config_blocks, parse_port, field_command
 from .model import Port
 
@@ -13,54 +16,197 @@ class Transport(Protocol):
     def close(self): ...
 
 
+@dataclass
+class LoginRequest:
+    kind: str  # "login" or "enable"
+    hostname: str = ""
+    asks_username: bool = False
+    error: str = ""
+
+
+@dataclass(repr=False)
+class Login:
+    username: str = ""
+    password: str = ""
+    secret: str = ""
+
+
+HASH = r"([\w.-]+)#"
+JUNOS = r"([\w.-]+@[\w.-]+)>"
+EXOS = r"\*?\s*(?:Slot-\d+\s+)?([\w.-]+)\.\d+\s+#"
+
+
+def console_state(output):
+    """Classify what the console is waiting for, using only the end of its output."""
+    if re.search(r"\[yes/no\]:?\s*$", output, re.I): return "setup", ""
+    if re.search(r"press\s+(?:<?return>?|<?enter>?|any key)[^\n]*\s*$", output, re.I): return "gate", ""
+    line = output.rsplit("\n", 1)[-1].strip()
+    for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH)):
+        match = re.fullmatch(pattern, line)
+        if match and not (style == "hash" and set(match[1]) <= set("-_.")): return style, match[1]
+    if re.fullmatch(r"\S+\((?:config|conf)[^)\n]*\)#|[\w.-]+@[\w.-]+#", line): return "config", ""
+    match = re.fullmatch(r"([\w.-]+)>", line)
+    if match: return "user", match[1]
+    if re.search(r"password(?: for [^\n:]*)?:$", line, re.I): return "password", ""
+    match = re.search(r"(?:([\w.-]+) )?\b(?:user ?name|login|user):$", line, re.I)
+    if match: return "username", match[1] or ""
+    return None, ""
+
+
 class SerialTransport:
     simulated = False
+    boot_quiet, boot_retry, boot_limit = 4, 5, 600
 
-    def __init__(self, port, baud=9600, timeout=20):
+    def __init__(self, port, baud=9600, timeout=20, login=None, preferred=None):
+        """baud=None finds the speed. login(LoginRequest) returns a Login, or None when the user cancels."""
         self.port, self.baud, self.timeout = port, baud, timeout
+        self.login, self.preferred = login, preferred
         self.serial = None
         self.hostname = None
         self.prompt_style = "hash"
         self.allow_paging = False
+        self.console_required = self.no_reply = False
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+
+    def cancel(self): self.stopped.set()
+
+    def _progress(self, text): getattr(self, "progress", lambda message: None)(text)
 
     def connect(self):
         import serial
-        self.serial = serial.Serial(self.port, self.baud, timeout=0.1, write_timeout=3,
+        self.serial = serial.Serial(self.port, self.baud or 9600, timeout=0.1, write_timeout=3,
                                     bytesize=8, parity="N", stopbits=1, xonxoff=False, rtscts=False)
-        getattr(self, "progress", lambda text: None)("[stage] Waiting for console prompt… Use Raw console to log in or enter enable mode if this times out.")
         try:
-            self.serial.write(b"\r")
-            output = self._read_prompt(initial=True)
-            prompt = output.splitlines()[-1].strip()
-            junos = re.fullmatch(r"([\w.-]+@[\w.-]+)>", prompt)
-            extreme = re.fullmatch(r"\*?\s*(?:Slot-\d+\s+)?([\w.-]+)\.\d+\s+#", prompt)
-            ordinary = re.fullmatch(r"([\w.-]+)#", prompt)
-            if junos: self.hostname, self.prompt_style = junos[1], "junos"
-            elif extreme: self.hostname, self.prompt_style = extreme[1], "exos"
-            elif ordinary: self.hostname, self.prompt_style = ordinary[1], "hash"
-            else:
-                raise RuntimeError("Log in first. Leave the switch at privileged EXEC (hostname#), Junos operational (user@host>), or EXOS (switch.1 #), then reconnect.")
+            data, booting = b"", False
+            if self.baud is None:
+                found = detect_baud(self.serial, self.preferred, self._progress, self.stopped.is_set)
+                if found is None:
+                    self.no_reply = True
+                    raise TimeoutError(f"No device answered on {self.port} at any common speed. Check that the device is on and the console cable is seated.")
+                self.baud, data, booting = found.baud, found.data, not found.prompted
+                self._progress(f"[stage] Console found at {self.baud} baud.")
+            else: self._progress("[stage] Waiting for console prompt…")
+            self._establish(data, booting)
         except Exception:
             self.close()
             raise
 
-    def _read_prompt(self, initial=False):
-        deadline = time.monotonic() + self.timeout
+    def _need_console(self, message):
+        self.console_required = True
+        raise RuntimeError(message)
+
+    def _wait_for_boot(self, end):
+        self._progress("[stage] Device is starting up. Waiting for it to finish…")
+        quiet = time.monotonic()
+        while time.monotonic() - quiet < self.boot_quiet and time.monotonic() < end:
+            if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
+            if self.serial.read(max(1, self.serial.in_waiting)): quiet = time.monotonic()
+
+    def _read_state(self, data=b"", limit=None):
+        """Return (state, hostname, output); state is None for silence or unrecognized text."""
+        limit = limit or self.timeout
+        end, quiet_limit = time.monotonic() + limit, min(limit, 3)
+        output, last = clean(data.decode("utf-8", errors="replace")), time.monotonic()
+        while True:
+            if self.stopped.is_set(): raise Cancelled("Connection attempt cancelled.")
+            chunk = self.serial.read(max(1, self.serial.in_waiting))
+            if chunk:
+                output += clean(chunk.decode("utf-8", errors="replace"))
+                last = time.monotonic()
+                if len(output) > 8_000_000: raise RuntimeError("Console response exceeds 8 MB.")
+            else:
+                # Classify only once the line is idle, so banner text is never mistaken for a prompt.
+                state, host = console_state(output)
+                if state: return state, host, output
+                if output.strip() and time.monotonic() - last >= quiet_limit: return None, "", output
+            if time.monotonic() >= end: return (*console_state(output), output)
+
+    def _ask(self, request):
+        """Ask the user. Returns (login, b""), or (None, data) if the console's prompt changed meanwhile."""
+        self._progress("[stage] The device is asking for a login…" if request.kind == "login" else "[stage] The device is asking for its enable password…")
+        self.serial.reset_input_buffer()
+        login = self.login(request)
+        if login is None or self.stopped.is_set(): raise Cancelled("Login cancelled. Click Connect to try again.")
+        if any(ord(c) < 32 for c in login.username + login.password + login.secret): raise ValueError("Logins cannot contain control characters.")
+        data = b""
+        while self.serial.in_waiting: data += self.serial.read(self.serial.in_waiting)
+        text = clean(data.decode("utf-8", errors="replace"))
+        moved = console_state(text)[0] or re.search(r"timed? ?out|expired|now available", text, re.I)
+        return (None, data) if moved else (login, b"")
+
+    def _establish(self, data, booting):
+        """Advance through login states to a privileged prompt. Never answers setup questions."""
+        send = lambda text: self.serial.write(text.encode("utf-8") + b"\r")
+        login, asked, gates, enabled = None, {"login": 0, "enable": 0}, 0, False
+        sent, error, hostname = None, "", ""
+        boot_end = time.monotonic() + self.boot_limit
+        if booting: self._wait_for_boot(boot_end)
+        if booting or not data:
+            data = b""
+            send("")
+        while True:
+            state, host, output = self._read_state(data, self.boot_retry if booting else None)
+            data, hostname = b"", host or hostname
+            if state is None:
+                if booting and time.monotonic() < boot_end:
+                    if output.strip(): self._wait_for_boot(boot_end)
+                    send(""); continue
+                if not output.strip():
+                    self.no_reply = True
+                    raise TimeoutError(f"{self.port} at {self.baud} baud: No console data. Check the cable, the device power and the baud rate.")
+                self._need_console("The device answered, but its prompt was not recognized. Continue in Raw console.")
+            if state in ("junos", "exos", "hash"):
+                self.hostname, self.prompt_style = host, state
+                return
+            if state == "setup": self._need_console("The device is asking its first-time setup question. Answer it in Raw console, then reconnect.")
+            if state == "config": self._need_console("The device is in configuration mode, possibly with someone's unfinished work. Send Ctrl+Z in Raw console, then reconnect.")
+            if state == "gate":
+                gates += 1
+                if gates > 3 or (gates > 1 and not asked["login"]): self._need_console("The device keeps asking for Return. Continue in Raw console.")
+                send(""); continue
+            if self.login is None:
+                self._need_console({"username": "The device is asking for a username. Log in with Raw console, then reconnect.",
+                                    "password": "The device is asking for a password. Log in with Raw console, then reconnect.",
+                                    "user": "The device is not in privileged mode. Enter enable in Raw console, then reconnect."}[state])
+            if state == "user":
+                if sent == "secret": error = "The device rejected that enable password."
+                elif enabled: self._need_console("The device did not allow enable mode. Continue in Raw console.")
+                enabled, sent = True, "enable"
+                send("enable"); continue
+            # A repeated prompt after a password means the device refused it; never resend it.
+            if sent == "password" or (sent == "secret" and state == "username"): error, login, sent = "The device rejected that login.", None, None
+            elif sent == "secret": error, sent = "The device rejected that enable password.", "enable"
+            kind = "enable" if sent == "enable" and state == "password" else "login"
+            if kind == "enable" and login and login.secret and not error:
+                send(login.secret); sent = "secret"; continue
+            if state == "password" and sent == "username":
+                send(login.password); sent = "password"; continue
+            if asked[kind] >= 3: self._need_console(error + " Stopped after three attempts to avoid a lockout.")
+            asked[kind] += 1
+            answer, data = self._ask(LoginRequest(kind, hostname, state == "username", error))
+            if answer is None:
+                asked[kind] -= 1
+                gates, sent, enabled = 0, None, False
+                error = "The console timed out while the form was open. Please confirm the login."
+                continue
+            error = ""
+            if kind == "enable": send(answer.secret); sent = "secret"
+            else:
+                login = answer
+                if state == "username": send(login.username); sent = "username"
+                else: send(login.password); sent = "password"
+
+    def _read_prompt(self, timeout=None):
+        deadline = time.monotonic() + (timeout or self.timeout)
         output = ""
         while time.monotonic() < deadline:
-            chunk = self.serial.read(max(1, self.serial.in_waiting)).decode("utf-8", errors="replace")
-            output += chunk.replace("\r", "")
-            output = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", output)
+            output = clean(output + self.serial.read(max(1, self.serial.in_waiting)).decode("utf-8", errors="replace"))
             if len(output) > 8_000_000: raise RuntimeError("Console response exceeds 8 MB.")
-            if initial and re.search(r"(?:[Pp]assword:|[Uu]sername:|[Ll]ogin:|[\w.@-]+>)\s*$", output):
-                return output
-            if initial:
-                pattern = r"(?:[\w.-]+(?:\((?:config|conf)[^)\n]*\))?#|\*?\s*(?:Slot-\d+\s+)?[\w.-]+\.\d+\s+#)"
-            else:
-                host = re.escape(self.hostname)
-                if self.prompt_style == "junos": pattern = host + r"[>#]"
-                elif self.prompt_style == "exos": pattern = r"\*?\s*(?:Slot-\d+\s+)?" + host + r"\.\d+\s+#"
-                else: pattern = host + r"(?:\((?:config|conf)[^)\n]*\))?#"
+            host = re.escape(self.hostname)
+            if self.prompt_style == "junos": pattern = host + r"[>#]"
+            elif self.prompt_style == "exos": pattern = r"\*?\s*(?:Slot-\d+\s+)?" + host + r"\.\d+\s+#"
+            else: pattern = host + r"(?:\((?:config|conf)[^)\n]*\))?#"
             if re.search(r"(?:^|\n)" + pattern + r"[ \t]*$", output):
                 return output
             pager = r"--\s*[Mm][Oo][Rr][Ee]\s*--|---\(more[^)]*\)---|Press <SPACE> to continue"
@@ -70,13 +216,24 @@ class SerialTransport:
                 self.serial.write(b" ")
         raise TimeoutError("Console prompt timed out. Device state is uncertain; inspect the console and refresh before editing.")
 
+    def alive(self, timeout=3):
+        """Check the same device still answers. Sends only Enter."""
+        with self.lock:
+            try:
+                self.serial.reset_input_buffer()
+                self.serial.write(b"\r")
+                self._read_prompt(timeout)
+                return True
+            except Exception: return False
+
     def command(self, command):
         if not self.serial or not self.serial.is_open: raise RuntimeError("Serial connection is closed.")
         if any(ord(c) < 32 for c in command): raise ValueError("Send one CLI command at a time.")
         # Drain unsolicited console messages before transmitting. Never discard a pending command response.
-        self.serial.reset_input_buffer()
-        self.serial.write(command.encode("ascii") + b"\r")
-        output = self._read_prompt()
+        with self.lock:
+            self.serial.reset_input_buffer()
+            self.serial.write(command.encode("ascii") + b"\r")
+            output = self._read_prompt()
         lines = output.splitlines()
         if lines and lines[0].strip() == command: lines.pop(0)
         if lines and lines[-1].strip().endswith(("#", ">")): lines.pop()
