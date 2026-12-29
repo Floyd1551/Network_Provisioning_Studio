@@ -2,11 +2,11 @@
 
 ## Install and launch
 
-For a normal installation, download `NetworkProvisioningStudio-1.0.0rc4-Setup-x64.exe` and run it. Setup installs for the current Windows account, adds a Start menu entry and offers an optional desktop shortcut. Launch from Start. Remove the app using Windows Settings > Apps > Installed apps; saved data and credentials are preserved. The installer and application are unsigned.
+For a normal installation, download `NetworkProvisioningStudio-1.0.0rc5-Setup-x64.exe` and run it. Setup installs for the current Windows account, adds a Start menu entry and offers an optional desktop shortcut. Launch from Start. Remove the app using Windows Settings > Apps > Installed apps; saved data and credentials are preserved. The installer and application are unsigned.
 
 The portable ZIP remains available as an alternative:
 
-1. Extract the entire `NetworkProvisioningStudio-1.0.0rc4-windows-x64.zip` archive into a writable folder.
+1. Extract the entire `NetworkProvisioningStudio-1.0.0rc5-windows-x64.zip` archive into a writable folder.
 2. Open the extracted `NetworkProvisioningStudio` folder.
 3. Run `NetworkProvisioningStudio.exe`. Keep `_internal` alongside the executable.
 
