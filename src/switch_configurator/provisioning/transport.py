@@ -13,6 +13,7 @@ class SSHTransport:
                             port=int(port), device_type=device_type, ssh_strict=True,
                             system_host_keys=True, conn_timeout=15, auth_timeout=20,
                             banner_timeout=20, timeout=30, keepalive=20)
+        if device_type == "cisco_asa": self.options["allow_auto_change"] = False  # otherwise Netmiko changes the configuration while connecting
         if known_hosts: self.options.update(alt_host_keys=True, alt_key_file=known_hosts)
         self.connection = None
 
@@ -20,7 +21,7 @@ class SSHTransport:
         from netmiko import ConnectHandler
         try:
             self.connection = ConnectHandler(**self.options)
-            if self.options["device_type"] in ("cisco_ios", "arista_eos", "cisco_nxos"):
+            if self.options["device_type"] in ("cisco_ios", "arista_eos", "cisco_nxos", "cisco_asa"):
                 self.connection.enable()
             prompt = self.connection.find_prompt()
             if self.options["device_type"] == "extreme_exos":
@@ -52,12 +53,12 @@ class SSHTransport:
         return self.connection.send_command(command, expect_string=self.pattern, read_timeout=90,
                                             strip_prompt=True, strip_command=True)
 
-    def answer(self, command, question="", limit=240):
+    def answer(self, command, question="", limit=240, reply="y"):
         """Send a command that is slow or asks one yes/no question the user has agreed to."""
         if not self.connection: raise RuntimeError("SSH is disconnected.")
         options = dict(read_timeout=limit, strip_prompt=True, strip_command=True)
         output = self.connection.send_command(command, expect_string=self.pattern + (rf"|(?:{question})\s*$" if question else ""), **options)
-        if question and re.search(rf"(?:{question})\s*$", output): output += "\n" + self.connection.send_command("y", expect_string=self.pattern, **options)
+        if question and re.search(rf"(?:{question})\s*$", output): output += "\n" + self.connection.send_command(reply, expect_string=self.pattern, **options)
         return output
 
     def close(self):

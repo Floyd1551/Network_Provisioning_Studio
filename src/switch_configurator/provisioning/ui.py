@@ -86,9 +86,10 @@ class PortTiles(QListWidget):
         self.clear()
         for name, port in sorted((snapshot.interfaces if snapshot else {}).items(), key=lambda pair: natural_key(pair[0])):
             state = port.get("status")
-            item = QListWidgetItem("\n".join((name, port.get("address") or "No address", "● " + state if state else "Link state unknown")))
+            where = ": ".join(filter(None, (port.get("nameif"), port.get("address") or "No address")))
+            item = QListWidgetItem("\n".join((name, where, "● " + state if state else "Link state unknown")))
             item.setData(Qt.ItemDataRole.UserRole, name); item.setSizeHint(CARD)
-            item.setData(FACE, dict(title=name, lines=[{"up": "Up", "down": "No link", "disabled": "Turned off"}.get(state, "Link unknown"), port.get("address") or "No address"],
+            item.setData(FACE, dict(title=name, lines=[{"up": "Up", "down": "No link", "disabled": "Turned off"}.get(state, "Link unknown"), where],
                                     led=LINK if state == "up" else MUTED, plug=CABLES[0] if state == "up" else None, mark="×" if state == "disabled" else ""))
             item.setToolTip("Address can be set here." if port["editable"] else "View only.")
             self.addItem(item)

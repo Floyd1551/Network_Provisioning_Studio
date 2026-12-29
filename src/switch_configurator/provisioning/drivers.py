@@ -59,6 +59,20 @@ def routeros_rows(text):
 CISCO_ROUTER = re.compile(r"(?im)^\s*cisco\s+(?:(?:ISR|ASR|CSR|IR|C8[0-9]{2}|C9[0-9]{2}(?![0-9])|C11[0-9]{2}|VG|CISCO[0-9]|[12378][0-9]{2,3})\S*)[^\n]*(?:processor|bytes of memory)")
 
 
+# Names that Cisco shows in place of port numbers in a rule.
+PORT_NAMES = {"aol": 5190, "bgp": 179, "bootpc": 68, "bootps": 67, "chargen": 19, "cifs": 3020, "citrix-ica": 1494, "cmd": 514, "ctiqbe": 2748, "daytime": 13, "discard": 9, "dnsix": 195, "domain": 53, "echo": 7, "exec": 512,
+              "finger": 79, "ftp": 21, "ftp-data": 20, "gopher": 70, "h323": 1720, "hostname": 101, "http": 80, "https": 443, "ident": 113, "imap4": 143, "irc": 194, "isakmp": 500, "kerberos": 88, "klogin": 543, "kshell": 544, "ldap": 389, "ldaps": 636,
+              "login": 513, "lotusnotes": 1352, "lpd": 515, "mobile-ip": 434, "nameserver": 42, "netbios-dgm": 138, "netbios-ns": 137, "netbios-ss": 139, "netbios-ssn": 139, "nfs": 2049, "nntp": 119, "non500-isakmp": 4500, "ntp": 123,
+              "pcanywhere-data": 5631, "pcanywhere-status": 5632, "pim-auto-rp": 496, "pop2": 109, "pop3": 110, "pptp": 1723, "radius": 1645, "radius-acct": 1646, "rip": 520, "rsh": 514, "rtsp": 554, "secureid-udp": 5510, "sip": 5060, "smtp": 25,
+              "snmp": 161, "snmptrap": 162, "sqlnet": 1521, "ssh": 22, "sunrpc": 111, "syslog": 514, "tacacs": 49, "talk": 517, "telnet": 23, "tftp": 69, "time": 37, "uucp": 540, "vxlan": 4789, "who": 513, "whois": 43, "www": 80, "xdmcp": 177}
+
+
+def canonical(line, names={}):
+    """A Cisco rule as the app writes it. The device shows port names, address labels and host entries in its own way."""
+    words = [names.get(word, word) for word in line.split()]
+    return " ".join(str(PORT_NAMES.get(word, word)) if i and words[i - 1] == "eq" else "any" if word == "any4" else word for i, word in enumerate(words))
+
+
 class Driver:
     capabilities = ("interfaces", "routes", "policies")
     persistence = "Running configuration only; save startup configuration manually."
@@ -89,7 +103,7 @@ class Driver:
     def preflight(self, intent, snapshot):
         intent.validate()
         if self.id != "fortios" and any(r.get("nat") == "enable" for r in intent.policies):
-            raise ValueError("Policy source NAT is supported only on FortiOS; use a separate RouterOS NAT entry.")
+            raise ValueError("Policy source NAT is supported only on FortiOS; use a separate source NAT entry on RouterOS or Cisco ASA.")
         if snapshot.platform != self.id: raise ValueError("Draft platform does not match the connected device.")
         for kind in ("interfaces", "routes", "policies", "nat", "services"):
             if getattr(intent, kind) and kind not in self.capabilities: raise ValueError(f"{self.label} does not support {kind} provisioning.")
@@ -213,7 +227,7 @@ class IOSRouter(Driver):
                 facts["routes"][header] = {"line": header}
             elif header.startswith("ip access-list extended "):
                 # IOS may display automatic sequence numbers; retain rule ordering.
-                facts["acls"][header.split()[-1]] = {"rules": [re.sub(r"^\d+ ", "", l) for l in lines]}
+                facts["acls"][header.split()[-1]] = {"rules": [canonical(re.sub(r"^\d+ ", "", l)) for l in lines]}
         if not ports: raise ValueError("No routed interfaces recognized.")
         host = re.search(r"(?m)^hostname (\S+)", running)
         return Snapshot(self.id, host[1] if host else "IOS router", running, ports, facts)
@@ -240,13 +254,123 @@ class IOSRouter(Driver):
             used_interfaces.add(interface)
             def match(cidr):
                 n = IPv4Network(cidr)
-                return "any" if n.prefixlen == 0 else f"{n.network_address} {n.hostmask}"
+                return "any" if n.prefixlen == 0 else f"host {n.network_address}" if n.prefixlen == 32 else f"{n.network_address} {n.hostmask}"
             line = f"{'permit' if row['action'] == 'allow' else 'deny'} {row['protocol']} {match(row['source'])} {match(row['destination'])}"
             if row["port"]: line += " eq " + str(int(row["port"]))
             commands += ["ip access-list extended " + acl, line, "exit", "interface " + interface, "ip access-group " + acl + " in", "exit"]
-            expected["acls"][acl] = {"rules": [line]}
+            expected["acls"][acl] = {"rules": [canonical(line)]}
             expected["bindings"][interface + ":in"] = {"acl": acl}
         return commands + ["end"], expected
+
+
+class CiscoASA(Driver):
+    """Cisco ASA firewall. Rules, routes and NAT use the name given to an interface (nameif), so ports without one are view only."""
+    id, label, ssh_type = "cisco_asa", "Cisco ASA — routing + firewall + NAT", "cisco_asa"
+    capabilities = ("interfaces", "routes", "policies", "nat", "ports")
+    identity_command, running_command = "show version", "show running-config"
+    setup, end = ("terminal pager 0",), ("end",)
+    status_command = "show interface ip brief"
+    status_pattern = IOSRouter.status_pattern
+    model_pattern = r"(?im)^\s*Hardware:\s*([^,\s]+)"
+    closing, save_command = 1, "write memory"
+    persistence = "Running configuration only. Use Write to memory to keep changes after a reboot."
+    policy_warnings = ["A new rule list ends by blocking everything else that arrives on that interface. Without a list, an ASA lets traffic pass from a more trusted interface to a less trusted one, so this can cut off access that works now.",
+                       "The rule matches the destination network, not the interface that traffic leaves by."]
+    REPORTING = r"\[Y\]es, \[N\]o, \[A\]sk later:?"
+
+    def switch_port(self, name, on): return ["interface " + name, "no shutdown" if on else "shutdown", "exit"]
+    def matches(self, text): return bool(re.search(r"Cisco Adaptive Security Appliance Software", text, re.I))
+
+    def normalize(self, text):
+        return "\n".join(line for line in super().normalize(text).splitlines() if not re.match(r":|Cryptochecksum:", line))
+
+    def parse(self, running, identity, extra=""):
+        if not self.matches(identity) or not re.search(r"(?m)^: end\s*$", running): raise ValueError("Not a complete ASA configuration.")
+        blocks, ports = ios_blocks(running), {}
+        facts = {"routes": {}, "acls": {}, "bindings": {}, "objects": {}, "nameif": {}, "dhcp": []}
+        names = {m[2]: m[1] for m in re.finditer(r"(?m)^name ([\d.]+) (\S+)", running)}  # the ASA shows these labels in place of addresses
+        version = re.search(r"(?m)^ASA Version (\d+)\.(\d+)([^\n]*)", running)
+        facts["version"] = (int(version[1]), int(version[2])) if version else (0, 0)
+        # A standby unit refuses changes, a transparent firewall does not route, and contexts share their ports.
+        blocked = bool(re.search(r"(?m)^(?:failover|firewall transparent)\s*$|^context \S", running) or version and re.search(r"<(?:context|system)>", version[3]))
+        for header, lines in blocks.items():
+            if header.startswith("interface "):
+                name = header[10:]
+                own = [canonical(line, names) for line in lines]
+                ip = next((m for line in own if (m := re.fullmatch(r"ip address ([\d.]+) ([\d.]+)( standby \S+)?", line))), None)
+                nameif = next((line[7:] for line in lines if line.startswith("nameif ")), "")
+                physical = bool(re.fullmatch(r"(?:(?:Ten|TwentyFive|Forty|Hundred)?GigabitEthernet|Ethernet|Management)\d+(?:/\d+){0,2}|Vlan\d+", name))
+                unsupported = any(re.match(r"ip address ", line) for line in own) and not (ip and not ip[3])
+                unsupported |= any(re.match(r"(?:switchport|channel-group|member-interface|bridge-group)\b", line) for line in lines)
+                ports[name] = dict(address=str(IPv4Interface(ip[1] + "/" + ip[2])) if ip else None, editable=physical and bool(nameif) and not unsupported and not blocked, lines=lines)
+                if nameif: ports[name]["nameif"] = facts["nameif"][name] = nameif
+                if physical and not blocked: ports[name]["enabled"] = "shutdown" not in lines
+            elif header.startswith("route "): facts["routes"][canonical(header, names)] = {"present": True}
+            elif header.startswith("access-list "):
+                m = re.match(r"access-list (\S+) (?:extended )?(.*)", header)
+                facts["acls"].setdefault(m[1], {"rules": []})["rules"].append(canonical(m[2], names))
+            elif m := re.fullmatch(r"access-group (\S+) (in|out) interface (\S+)(?: .*)?", header): facts["bindings"][m[3] + ":" + m[2]] = {"acl": m[1]}
+            elif header.startswith("object network "):
+                facts["objects"][header[15:]] = {line.split(" ", 1)[0]: canonical(line, names) for line in lines}
+            elif m := re.match(r"dhcpd address \S+ (\S+)", header): facts["dhcp"].append(m[1])
+        if not ports: raise ValueError("No ASA interfaces recognized.")
+        host = re.search(r"(?m)^hostname (\S+)", running)
+        return Snapshot(self.id, host[1] if host else "ciscoasa", running, ports, facts)
+
+    def build(self, intent, snap):
+        commands, expected = ["configure terminal"], {"interfaces": {}, "routes": {}, "acls": {}, "bindings": {}, "objects": {}}
+        nameif = snap.facts["nameif"]
+        addresses = {name: item["address"] for name, item in snap.interfaces.items()} | {row["name"]: row["address"] for row in intent.interfaces}
+        def label(row, prefix="VSC_"):
+            if not re.fullmatch(r"[\w.-]+", row["id"]): raise ValueError("ASA identifiers may use letters, digits, dot, underscore and hyphen.")
+            return prefix + row["id"]
+        for row in intent.interfaces:
+            if nameif[row["name"]] in snap.facts["dhcp"]: raise ValueError(f"{row['name']} hands out addresses (DHCP) from its present network. Change its address and DHCP range together in Raw console.")
+            ip = IPv4Interface(row["address"])
+            commands += ["interface " + row["name"], f"ip address {ip.ip} {ip.netmask}", "exit"]
+            expected["interfaces"][row["name"]] = row["address"]
+        for row in intent.routes:
+            net = IPv4Network(row["destination"])
+            if any(key.split()[2:4] == [str(net.network_address), str(net.netmask)] for key in snap.facts["routes"]): raise ValueError("A route for this prefix already exists; replacement is not supported.")
+            line = f"route {nameif[row['interface']]} {net.network_address} {net.netmask} {row['gateway']} 1"
+            commands.append(line); expected["routes"][line] = {"present": True}
+        for row in intent.policies:
+            acl, where = label(row), nameif[row["in_interface"]]
+            if acl in snap.facts["acls"] or acl in expected["acls"] or where + ":in" in snap.facts["bindings"] or where + ":in" in expected["bindings"]:
+                raise ValueError("An inbound rule list already exists, or several new ones target this interface. No list will be overwritten.")
+            def match(cidr):
+                net = IPv4Network(cidr)
+                return "any" if net.prefixlen == 0 else f"host {net.network_address}" if net.prefixlen == 32 else f"{net.network_address} {net.netmask}"
+            line = f"{'permit' if row['action'] == 'allow' else 'deny'} {row['protocol']} {match(row['source'])} {match(row['destination'])}" + (f" eq {int(row['port'])}" if row["port"] else "")
+            commands += [f"access-list {acl} extended {line}", f"access-group {acl} in interface {where}"]
+            expected["acls"][acl] = {"rules": [canonical(line)]}; expected["bindings"][where + ":in"] = {"acl": acl}
+        for row in intent.nat:
+            if snap.facts["version"] < (8, 3): raise ValueError("Source NAT here needs ASA software 8.3 or later. Older versions use different commands.")
+            name, net, out = label(row, "VSC_NAT_"), IPv4Network(row["source"]), row["out_interface"]
+            if name in snap.facts["objects"]: raise ValueError(f"The object {name} already exists; objects are never overwritten.")
+            # Name the inside interface when the source network is on it; otherwise accept any.
+            real = next((nameif[port] for port, cidr in addresses.items() if cidr and port in nameif and port != out and net.subnet_of(IPv4Interface(cidr).network)), "any")
+            what = f"host {net.network_address}" if net.prefixlen == 32 else f"subnet {net.network_address} {net.netmask}"
+            rule = f"nat ({real},{nameif[out]}) dynamic interface"
+            commands += ["object network " + name, what, rule, "exit"]
+            expected["objects"][name] = {what.split()[0]: canonical(what), "nat": rule}
+        return commands + ["end"], expected
+
+    def plan(self, intent, snapshot):
+        plan = super().plan(intent, snapshot)
+        plan.warnings.append("An ASA may ask whether to send anonymous error reports to Cisco the first time it is configured. The app answers Ask later, which leaves reporting off.")
+        return plan
+
+    def deploy(self, service, plan):
+        first, *rest = plan.commands
+        ask = getattr(service.transport, "answer", None)
+        if ask is None: service.execute(first)
+        else:
+            service.log("> " + first)
+            output = ask(first, self.REPORTING, limit=30, reply="A")
+            service.log(output or "(prompt returned)")
+            if self.error(output): raise RuntimeError(f"Device rejected {first}: {output}")
+        for command in rest: service.execute(command)
 
 
 class FortiOS(Driver):
@@ -610,4 +734,4 @@ class SonicWall(DiscoveryOnly):
     def matches(self, text): return bool(re.search(r"SonicOS|SonicWall", text, re.I))
 
 
-DRIVERS = {d.id: d for d in (IOSRouter, FortiOS, PANOS, JunosRouting, CheckPoint, ArubaRouting, SonicWall, RouterOS)}
+DRIVERS = {d.id: d for d in (IOSRouter, CiscoASA, FortiOS, PANOS, JunosRouting, CheckPoint, ArubaRouting, SonicWall, RouterOS)}

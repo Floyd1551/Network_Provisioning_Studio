@@ -22,6 +22,7 @@ def recognize(command, output):
     """The router driver for an identity answer, or None for switches and unknown systems."""
     if command == "show version":
         if re.search(r"NX-OS|Nexus Operating", output, re.I): return None
+        if DRIVERS["cisco_asa"]().matches(output): return "cisco_asa"
         if DRIVERS["ios_router"]().matches(output): return "ios_router" if CISCO_ROUTER.search(output) else None
         if DRIVERS["junos_routing"]().matches(output):
             model = re.search(r"(?im)^\s*Model:\s*(\S+)", output)

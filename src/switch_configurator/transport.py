@@ -54,8 +54,9 @@ def console_state(output):
     if re.search(r"\[yes/no\]:?\s*$|terminate autoinstall\?\s*\[yes\]:?\s*$", output, re.I): return "setup", ""
     if re.search(r"(?:enter|confirm) enable secret\s*:\s*$", output, re.I): return "newpass", ""
     if re.search(r"press\s+(?:<?return>?|<?enter>?|any key)[^\n]*\s*$", output, re.I): return "gate", ""
+    if re.search(r"enable password is not set[^\0]*password\s*:\s*$", output, re.I): return "newpass", ""  # ASA 9.12 and later
     line = output.rsplit("\n", 1)[-1].strip()
-    if re.search(r"(?:new|old|current|confirm|re-?type|re-?enter)\b[^\n]*password[^\n]*[:>]$", line, re.I): return "newpass", ""
+    if re.search(r"(?:new|old|current|confirm|repeat|re-?type|re-?enter)\b[^\n]*password[^\n]*[:>]$", line, re.I): return "newpass", ""
     for style, pattern in (("junos", JUNOS), ("exos", EXOS), ("hash", HASH), ("angle", ANGLE), ("paren", PAREN), ("apc", APC), ("cyberpower", CYBERPOWER), ("bracket", BRACKET), ("shell", SHELL), ("forti", FORTI), ("mikrotik", MIKROTIK)):
         match = re.fullmatch(pattern, line)
         if match and not (style == "hash" and set(match[1]) <= set("-_.")): return style, match[1]
@@ -254,10 +255,10 @@ class SerialTransport:
                 if state == "username": send(login.username + ("+ct511w4098h" if mikrotik and "+" not in login.username else "")); sent = "username"
                 else: send(login.password); sent = "password"
 
-    def _read_prompt(self, limit=None, question=""):
+    def _read_prompt(self, limit=None, question="", reply="y"):
         """Read to the prompt. Without a limit, long output may continue while data keeps arriving.
 
-        question is a yes/no question the user has already agreed to. It is answered once.
+        question is one the user has already agreed to answer with reply. It is answered once.
         """
         start = last = time.monotonic()
         output, page, before = "", 0, ""
@@ -291,7 +292,7 @@ class SerialTransport:
             late = None if chunk or self.prompt_style != "hash" else re.search(r"(?:^|\n)" + pattern + r"[ \t]*(?=(?:\n[^\n]*%[A-Z][A-Z0-9_]*-\d-[A-Z0-9_]+:[^\n]*|\n[ \t]*)+$)", output)
             if late: return before + output[:late.end()]
             if question and not chunk and re.search(rf"(?:{question})\s*$", output):
-                self.serial.write(b"y\r")
+                self.serial.write(reply.encode("ascii") + b"\r")
                 before, output, question, last = output + "\n", "", "", time.monotonic()
                 continue
             # Older IOS asks this when startup was written by other software. The user has not agreed to it, so decline.
@@ -304,7 +305,7 @@ class SerialTransport:
                 page, last = output.count("\n"), time.monotonic()
                 self.serial.write(b" ")
                 continue
-            pager = r"--\s*[Mm][Oo][Rr][Ee]\s*--|---\(more[^)]*\)---|Press <SPACE> to continue|More: <space>,[^\n]*?<return>"
+            pager = r"<--- More --->|--\s*[Mm][Oo][Rr][Ee]\s*--|---\(more[^)]*\)---|Press <SPACE> to continue|More: <space>,[^\n]*?<return>"
             if re.search(pager, output):
                 if not self.allow_paging and not self.paged: raise RuntimeError("Paging detected; response is incomplete. Reconnect after disabling paging.")
                 output = re.sub(pager, "\0" if self.prompt_style == "forti" else "", output)
@@ -321,14 +322,14 @@ class SerialTransport:
                 return True
             except Exception: return False
 
-    def command(self, command, question="", limit=None):
+    def command(self, command, question="", limit=None, reply="y"):
         if not self.serial or not self.serial.is_open: raise RuntimeError("Serial connection is closed.")
         if any(ord(c) < 32 for c in command): raise ValueError("Send one CLI command at a time.")
         # Drain unsolicited console messages before transmitting. Never discard a pending command response.
         with self.lock:
             self.serial.reset_input_buffer()
             self.serial.write(command.encode("ascii") + b"\r")
-            output = self._read_prompt(limit, question)
+            output = self._read_prompt(limit, question, reply)
         output = re.sub(r"(?i), next page: Space, next line: [^,\n]*, quit: Control-C", "", output)
         output = re.sub(r"\0 *", "", output)  # FortiOS erases its page marker with spaces
         lines = output.splitlines()
@@ -344,9 +345,9 @@ class SerialTransport:
             lines = [line for line in lines if not re.fullmatch(r"\[edit[^\]]*\]|\{(?:master|backup|primary|secondary)(?::\w+)?\}", line.strip())]
         return "\n".join(lines).strip()
 
-    def answer(self, command, question="", limit=240):
+    def answer(self, command, question="", limit=240, reply="y"):
         """Send a command that is slow or asks one yes/no question the user has agreed to."""
-        return self.command(command, question=question, limit=limit)
+        return self.command(command, question=question, limit=limit, reply=reply)
 
     def rename(self, hostname):
         """The next command changes the device's name, and so its prompt."""

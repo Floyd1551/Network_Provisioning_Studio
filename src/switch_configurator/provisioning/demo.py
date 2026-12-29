@@ -18,6 +18,32 @@ interface Vlan20
  shutdown
 end
 """),
+    "cisco_asa": ("""Cisco Adaptive Security Appliance Software Version 9.1(7)
+
+LAB-ASA up 3 days 2 hours
+
+Hardware:   ASA5506, 4096 MB RAM, CPU Atom C2000 series 1250 MHz, 1 CPU (4 cores)""", """: Saved
+:
+ASA Version 9.1(7)
+!
+hostname LAB-ASA
+names
+interface GigabitEthernet1/1
+ nameif outside
+ security-level 0
+ ip address 192.0.2.2 255.255.255.0
+interface GigabitEthernet1/2
+ nameif inside
+ security-level 100
+ no ip address
+interface GigabitEthernet1/3
+ shutdown
+ no nameif
+ no security-level
+ no ip address
+Cryptochecksum:0123456789abcdef0123456789abcdef
+: end
+"""),
     "fortios": ("""Version: FortiGate-60F v7.4.3,build2573
 Operation Mode: NAT
 Virtual domain configuration: disable
@@ -65,6 +91,10 @@ STATUS = {
 GigabitEthernet0/0     192.0.2.2       YES NVRAM  up                    up
 GigabitEthernet0/1     unassigned      YES NVRAM  administratively down down
 Vlan20                 unassigned      YES unset  down                  down""",
+    "cisco_asa": """Interface                  IP-Address      OK? Method Status                Protocol
+GigabitEthernet1/1         192.0.2.2       YES CONFIG up                    up
+GigabitEthernet1/2         unassigned      YES unset  down                  down
+GigabitEthernet1/3         unassigned      YES unset  administratively down down""",
     "fortios": """== [onboard]
         ==[port1]
                 mode: static
@@ -102,7 +132,7 @@ class Demo:
         self.identity, self.running = SAMPLES[platform]
         self.sent, self.context, self.table = [], None, None
         self.candidate, self.off = None, set()
-        if platform in ("ios_router", "aruba_routing"): self.blocks = ios_blocks(self.running)
+        if platform in ("ios_router", "aruba_routing", "cisco_asa"): self.blocks = ios_blocks(self.running)
         if platform == "fortios": self.tables = forti_tables(self.running)
 
     def connect(self): pass
@@ -177,7 +207,7 @@ class Demo:
         if command == "configure terminal": return ""
         if command == self.driver.save_command: return "Building configuration...\n[OK]"
         if command in ("end", "exit"): self.context = None
-        elif command.startswith(("interface ", "ip access-list extended ", "ip dhcp pool ", "router ospf ")):
+        elif command.startswith(("interface ", "ip access-list extended ", "ip dhcp pool ", "router ospf ", "object network ")):
             self.context = command
             self.blocks.setdefault(command, [])
         elif self.context:
@@ -187,10 +217,12 @@ class Demo:
                 value = command[3:]
                 self.blocks[self.context] = [l for l in lines if l != value]
             else:
-                if command.startswith("ip address "): lines[:] = [l for l in lines if not l.startswith("ip address ")]
+                if command.startswith("ip address "): lines[:] = [l for l in lines if not l.startswith(("ip address ", "no ip address"))]
                 if command not in lines: lines.append(command)
+        elif self.driver.id == "cisco_asa" and command.startswith(("route ", "access-list ", "access-group ")): self.blocks[command.replace(" eq 443", " eq https")] = []
         elif command.startswith(("ip route ", "ip name-server ", "ntp server ", "ipv6 route ", "ip dhcp excluded-address ")): self.blocks[command] = []
         else: return "% Invalid input"
-        self.running = "\n".join(head + ("\n" + "\n".join(" " + l for l in lines) if lines else "") for head, lines in self.blocks.items() if head != "end") + "\n"
+        self.running = "\n".join(head + ("\n" + "\n".join(" " + l for l in lines) if lines else "") for head, lines in self.blocks.items() if head not in ("end", ": end")) + "\n"
         if self.driver.id == "ios_router": self.running += "end\n"
+        if self.driver.id == "cisco_asa": self.running += ": end\n"
         return ""

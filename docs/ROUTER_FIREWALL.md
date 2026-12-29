@@ -9,6 +9,7 @@ The [scenario wizard](PROVISIONING_WIZARD.md) now provides guided combinations o
 | Platform | Discover/export | Interface IPv4 | New static routes | Traffic rules | Source NAT |
 | --- | --- | --- | --- | --- | --- |
 | Cisco IOS / IOS-XE | Yes | Existing standalone routed physical interfaces | IPv4, directly reachable next hop | New inbound extended ACLs; stateless | No |
+| Cisco ASA | Yes | Static address on physical ports and VLAN interfaces that already have a name (`nameif`) | IPv4, directly reachable next hop | One new inbound rule list per interface | New source NAT to the outgoing interface, ASA 8.3 or later |
 | Fortinet FortiOS 7.x | Yes | Static physical interfaces | IPv4, directly reachable next hop | New explicit IPv4 firewall policies, address and service objects | Optional outgoing-interface NAT on an allow policy |
 | Juniper Junos / SRX | Yes | Existing ge/xe/et physical interfaces, unit 0 | IPv4, main routing table | SRX policies between existing security zones | No |
 | Aruba AOS-CX | Yes | Existing routed physical ports | IPv4, main routing table | No | No |
@@ -28,6 +29,7 @@ Plug in the cable, or choose the COM port and **Connect**. The app finds the spe
 | System | How it is recognized | Notes |
 | --- | --- | --- |
 | Cisco IOS / IOS-XE | Router model in `show version`, or the switch commands are refused | Ports without an address can be edited on routers |
+| Cisco ASA | "Adaptive Security Appliance" in `show version` | If no enable password is set and the ASA wants a new one, the app stops and leaves that to you |
 | FortiOS 7 | `NAME #` prompt and `get system status` | Reads only the tables this driver uses, because the full configuration takes many minutes at console speed. Long output is paged with Space, so no setting is changed |
 | Juniper SRX and other Junos routers | Model in `show version` that is not EX or QFX | From root's Unix shell the app sends `cli` |
 | MikroTik RouterOS 7 | `[user@name] >` prompt | Adds `+ct511w4098h` to the user name for plain, unwrapped text; this lasts for that login only |
@@ -36,14 +38,14 @@ Plug in the cable, or choose the COM port and **Connect**. The app finds the spe
 - The console bar stays visible. Disconnect before using SSH in the same workspace.
 - A draft returns only if the same platform and device name come back.
 - If a device demands a new password, the app stops and leaves that to you in Raw console.
-- Cisco ASA, FortiOS 6, RouterOS 6, FortiGates with VDOMs or HA, and Aruba AOS-CX routing are not opened here. AOS-CX opens as a switch.
+- FortiOS 6, RouterOS 6, FortiGates with VDOMs or HA, and Aruba AOS-CX routing are not opened here. AOS-CX opens as a switch. Cisco Firepower running FTD is not supported.
 - CDP/LLDP neighbors are not read for routers yet.
 
 The **Interfaces** tab shows each port's address and link for both console and SSH sessions. AOS-CX and SonicWall show no link state.
 
-Select a port to stage an address, or **Turn on** / **Turn off**, then choose **Review staged changes**. Ports can be switched on Cisco (physical and VLAN interfaces), FortiGate (physical), Junos and RouterOS. The port's configured state is read again afterwards; the link may take longer to come up.
+Select a port to stage an address, or **Turn on** / **Turn off**, then choose **Review staged changes**. Ports can be switched on Cisco IOS and ASA (physical and VLAN interfaces), FortiGate (physical), Junos and RouterOS. The port's configured state is read again afterwards; the link may take longer to come up.
 
-**Write to memory** on Cisco IOS / IOS-XE sends `write memory` after you confirm. It first checks that the running configuration is the one last shown, and reports success only if the device answers `[OK]`. If the device asks for an extra confirmation, the app declines and leaves it to you.
+**Write to memory** on Cisco IOS / IOS-XE and ASA sends `write memory` after you confirm. It first checks that the running configuration is the one last shown, and reports success only if the device answers `[OK]`. If the device asks for an extra confirmation, the app declines and leaves it to you.
 
 ## Workflow
 
@@ -64,7 +66,8 @@ Version 0.5 adds a separate `services` draft section. Its [network service scena
 - IPv4 only. CIDRs must use canonical network prefixes; interface IPs must be valid host addresses. Overlapping interface subnets, duplicate route prefixes and unreachable directly connected next hops are rejected.
 - Existing routes and policy objects are not overwritten. Generated names use the `VSC_` prefix. Existing identifiers and IOS inbound ACL bindings cause a refusal instead of replacement. Policy reordering, deletion and bulk replacement are not implemented.
 - Interface address changes preserve administrative state; turning a port on is a separate staged change. The app does not convert a switched port to routed mode, create VLAN subinterfaces or provision an SVI. Management can disconnect if its address or path changes.
-- **IOS:** one new rule/ACL per ingress interface in a draft. ACLs are stateless and end in implicit deny. The UI's egress interface validates topology intent, but an IOS interface ACL does not match an egress interface: it matches the destination prefix. Existing inbound ACLs are not replaced. Review this before creating a rule. Cisco ASA, FTD and Meraki are not supported by this driver.
+- **IOS:** one new rule/ACL per ingress interface in a draft. ACLs are stateless and end in implicit deny. The UI's egress interface validates topology intent, but an IOS interface ACL does not match an egress interface: it matches the destination prefix. Existing inbound ACLs are not replaced. Review this before creating a rule. ASA has its own driver; FTD and Meraki are not supported.
+- **ASA:** written from Cisco's documentation and not yet tried on a real ASA. Firewalls with failover, several contexts or transparent mode are view only, and so are ports without a name, subinterfaces, port channels, and addresses from DHCP or PPPoE. A new rule list blocks everything else that arrives on that interface, and an existing list is never extended. An interface that hands out DHCP addresses keeps its address. If the ASA asks about anonymous error reports to Cisco, the app answers "Ask later". VPN, port forwarding and inspection are not configured.
 - **FortiOS:** standalone, NAT operation mode, VDOMs disabled, profile-based NGFW and automatic-save mode only. Central NAT, HA, FortiManager management, SD-WAN, zones, virtual/software switches, secondary addresses and nonzero VRFs are excluded or block editing. Numeric positive route/policy IDs are required. New rules are appended. The forms can enable source NAT using the outgoing interface's address on an allow policy. UTM/IPS/AV, TLS inspection, DNAT/VIPs and central SNAT are not provisioned.
 - **Junos:** existing unit-0 routed ports only. Inherited groups, interface ranges, routing instances, aggregation and unsupported interface modes are excluded. SRX policy creation requires existing, distinct security zones and global address-book use. New address/application/policy objects are created; existing policies retain precedence. Exclusive configuration locking, clean-candidate checks, an active-configuration guard under lock, `commit check`, positive `commit` acknowledgement and readback are required. Error recovery issues `rollback 0` only for a candidate this session established as clean before editing. SSH teardown does not auto-answer Netmiko's discard prompt; device-side disconnect behavior still applies. Commit-confirmed and rollback of a completed commit are not implemented.
 - **AOS-CX:** an interface must already explicitly have `routing` enabled. VRFs, LAGs, inherited policies and multiple/secondary addresses are excluded. ArubaOS-Switch, Comware and Aruba gateways are not handled by this routing driver.
@@ -75,7 +78,7 @@ Version 0.5 adds a separate `services` draft section. Its [network service scena
 
 | Driver | Persistence behavior |
 | --- | --- |
-| IOS / IOS-XE, AOS-CX | Running configuration. On IOS, use **Write to memory** after validation; on AOS-CX, save manually |
+| IOS / IOS-XE, ASA, AOS-CX | Running configuration. On IOS and ASA, use **Write to memory** after validation; on AOS-CX, save manually |
 | FortiOS | Applied and persisted automatically in supported automatic-save mode |
 | Junos | Successful commit persists across reboot |
 | RouterOS | Each command applies and persists immediately |

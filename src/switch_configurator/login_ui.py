@@ -27,7 +27,7 @@ class LoginDialog(QDialog):
         self.password.setEchoMode(QLineEdit.EchoMode.Password); self.secret.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow("Username", self.username); form.addRow("Password", self.password); form.addRow("Enable password", self.secret)
         form.setRowVisible(self.username, request.asks_username and not enable); form.setRowVisible(self.password, not enable)
-        self.secret.setPlaceholderText("" if enable else "Optional; asked for later if needed")
+        self.secret.setPlaceholderText("Leave empty if it has none" if enable else "Optional; asked for later if needed")
         self.remember = QCheckBox("Remember this login if it works, as")
         self.name = QLineEdit(remember); self.name.setPlaceholderText("Name, such as Home lab")
         self.name.setEnabled(bool(remember)); self.remember.setChecked(bool(remember)); self.remember.toggled.connect(self.name.setEnabled)

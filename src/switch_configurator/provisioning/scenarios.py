@@ -34,7 +34,7 @@ ROUTER_SCENARIOS = (
     Scenario("route", "Reach another network", "Add a static route to a destination through a directly connected next hop.",
              ("routes",), ("wan", "destination", "gateway", "base_id"),
              ("Check the remote network's return route and firewall policy.",)),
-    Scenario("nat", "Source NAT / masquerade", "Translate a source network to the outgoing interface address on RouterOS. Existing rule order is preserved.",
+    Scenario("nat", "Source NAT / masquerade", "Translate a source network to the outgoing interface address. Existing rule order is preserved.",
              ("nat",), ("wan", "source", "base_id"),
              ("NAT does not grant forwarding permission; review the filter rules too.",)),
 )
@@ -140,8 +140,8 @@ def compile_router(ident, values, snapshot, existing=None):
         policy = dict(id=numbered(1), source=source, destination=destination, in_interface=text("lan"), out_interface=text("wan"), protocol=protocol, port=port, action=text("action") if ident == "service" else "allow")
         if checked("source_nat"):
             if snapshot.platform == "fortios": policy["nat"] = "enable"
-            elif snapshot.platform == "routeros": incoming.nat.append(dict(id=numbered(2), source=source, out_interface=text("wan")))
-            else: raise ValueError("Source NAT for this scenario is available only on FortiOS and RouterOS.")
+            elif "nat" in driver.capabilities: incoming.nat.append(dict(id=numbered(2), source=source, out_interface=text("wan")))
+            else: raise ValueError("Source NAT for this scenario is available only on FortiOS, RouterOS and Cisco ASA.")
         incoming.policies.append(policy)
     elif checked("source_nat"):
         raise ValueError("Select an access rule before enabling source NAT.")

@@ -31,6 +31,7 @@ A save counts only if the device gives a known answer, or if the saved configura
 | Brand | Command | Proof |
 | --- | --- | --- |
 | Cisco IOS / IOS-XE | `write memory` | `[OK]` |
+| Cisco ASA | `write memory` | `[OK]` |
 | Cisco NX-OS | `copy running-config startup-config` | "Copy complete", or compare |
 | Cisco Small Business | `copy running-config startup-config`, answers yes to overwrite | Its message, or compare |
 | Arista EOS | `copy running-config startup-config` | "Copy completed successfully", or compare |

@@ -14,7 +14,7 @@ from switch_configurator.vendors import identify
 from fake_console import FakeConsole
 import test_auto_window
 
-PROMPT = {"ios_router": "LAB-ROUTER#", "fortios": "LAB-FORTIGATE # ", "routeros": "[admin@MikroTik] > ", "junos_routing": "admin@LAB-SRX> ",
+PROMPT = {"ios_router": "LAB-ROUTER#", "cisco_asa": "LAB-ASA# ", "fortios": "LAB-FORTIGATE # ", "routeros": "[admin@MikroTik] > ", "junos_routing": "admin@LAB-SRX> ",
           "panos": "admin@LAB-PA(active)> ", "checkpoint": "LAB-GAIA> ", "sonicwall": "admin@LAB-SONICWALL> "}
 
 
@@ -62,18 +62,18 @@ class RouterConsoleTests(unittest.TestCase):
                 self.assertIsInstance(session, RouterSession)
                 self.assertEqual(session.snapshot.platform, ident)
                 self.assertTrue(session.snapshot.interfaces)
-                allowed = r"(?:show|get) |enable$|/system resource print$|/export terse$|/interface print |terminal length 0$|set cli (?:pager off|screen-)|set clienv rows 0$|no cli pager session$"
+                allowed = r"(?:show|get) |enable$|/system resource print$|/export terse$|/interface print |terminal length 0$|terminal pager 0$|set cli (?:pager off|screen-)|set clienv rows 0$|no cli pager session$"
                 self.assertEqual([c for c in router.sent if not re.match(allowed, c)], [])
 
     def test_names_models_and_link_state(self):
-        for ident, host, model, port, state in (("ios_router", "LAB-ROUTER", "ISR4331/K9", "GigabitEthernet0/1", "disabled"), ("fortios", "LAB-FORTIGATE", "FortiGate-60F", "port2", "down"),
+        for ident, host, model, port, state in (("ios_router", "LAB-ROUTER", "ISR4331/K9", "GigabitEthernet0/1", "disabled"), ("cisco_asa", "LAB-ASA", "ASA5506", "GigabitEthernet1/3", "disabled"), ("fortios", "LAB-FORTIGATE", "FortiGate-60F", "port2", "down"),
                                                 ("routeros", "MikroTik", "hEX", "ether1", "up"), ("junos_routing", "LAB-SRX", "srx300", "ge-0/0/1", "down"), ("panos", "LAB-PA", "PA-440", "ethernet1/1", "up")):
             with self.subTest(ident):
                 snapshot = self.open(Router(ident)).snapshot
                 self.assertEqual((snapshot.hostname, snapshot.model, snapshot.interfaces[port]["status"]), (host, model, state))
 
     def test_changes_are_applied_and_verified_over_the_cable(self):
-        for ident, port in (("ios_router", "GigabitEthernet0/1"), ("fortios", "port2"), ("routeros", "ether2"), ("junos_routing", "ge-0/0/1")):
+        for ident, port in (("ios_router", "GigabitEthernet0/1"), ("cisco_asa", "GigabitEthernet1/2"), ("fortios", "port2"), ("routeros", "ether2"), ("junos_routing", "ge-0/0/1")):
             with self.subTest(ident):
                 service = self.open(Router(ident)).service
                 intent = Intent(interfaces=[{"name": port, "address": "198.51.100.1/24"}],

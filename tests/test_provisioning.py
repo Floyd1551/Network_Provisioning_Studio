@@ -20,7 +20,7 @@ def intent_for(snapshot, policy=True):
 
 class ProvisioningTests(unittest.TestCase):
     def test_native_driver_roundtrips_and_backups(self):
-        for ident in ("ios_router", "fortios", "routeros", "junos_routing", "aruba_routing"):
+        for ident in ("ios_router", "cisco_asa", "fortios", "routeros", "junos_routing", "aruba_routing"):
             with self.subTest(platform=ident), tempfile.TemporaryDirectory() as directory:
                 transport = Demo(ident)
                 service = ProvisioningService(ident, transport, Store(directory))
@@ -35,7 +35,7 @@ class ProvisioningTests(unittest.TestCase):
                 self.assertEqual(json.loads((path / "intent.json").read_text())["intent"], intent.to_dict())
                 self.assertTrue((path / "after.cfg").exists())
 
-    def test_all_eight_platforms_discover_and_readonly_cannot_apply(self):
+    def test_all_platforms_discover_and_readonly_cannot_apply(self):
         for ident in DRIVERS:
             with self.subTest(platform=ident), tempfile.TemporaryDirectory() as directory:
                 service = ProvisioningService(ident, Demo(ident), Store(directory))
@@ -68,7 +68,7 @@ class ProvisioningTests(unittest.TestCase):
                 self.assertNotIn("configure terminal", demo.sent)
 
     def test_silent_nonapplication_never_reports_verified(self):
-        for ident in ("ios_router", "fortios", "routeros", "junos_routing", "aruba_routing"):
+        for ident in ("ios_router", "cisco_asa", "fortios", "routeros", "junos_routing", "aruba_routing"):
             with self.subTest(platform=ident), tempfile.TemporaryDirectory() as directory:
                 demo = Demo(ident); service = ProvisioningService(ident, demo, Store(directory))
                 snap = service.connect(); plan = service.preview(intent_for(snap, ident != "aruba_routing"))
