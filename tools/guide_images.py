@@ -5,6 +5,7 @@ Run from the project folder: .venv\\Scripts\\python.exe tools/guide_images.py
 import os
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,11 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]; OUT = ROOT / "docs" / "images" / "ho
 sys.path.insert(0, str(ROOT / "tests"))
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton, QCheckBox
+from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton, QCheckBox, QTreeWidget
 import test_auto_window as fixture
 from switch_configurator.app import STYLE, PortEditor
+from switch_configurator.binder import record
 from switch_configurator.dialogs import NewDeviceDialog, ReportDialog, ReviewDialog, SetupDialog
+from switch_configurator.health_ui import HealthDialog
 from switch_configurator.login_ui import LoginDialog
+from switch_configurator.port_tests_ui import PortTestDialog
+from switch_configurator.replace_ui import ReplaceDialog
+from switch_configurator.rescue_ui import RescueDialog
+from switch_configurator.service import Service
+from switch_configurator.storage import Store
 from switch_configurator.topology import Link, Node, Subnet
 from switch_configurator.transport import DemoTransport, LoginRequest
 
@@ -69,6 +77,7 @@ class Pictures(fixture.AutoWindowTests):
         self.dialog("login", NO, lambda d: (d.username, (d.name, QPoint(d.name.width() - 16, 18)), self.button(d, "Log in")))(login)
         self.plug(); w.ports.clearSelection()
         self.snap("device", marks=(after(w.metrics), (w.ports, QPoint(120, 20)), (w.legend, QPoint(625, 9)), (w.search, QPoint(w.search.width() - 18, 17)), (w.strip.steps[0], QPoint(115, 17))))
+        self.tools()
         w.show_manual(True); self.snap("settings", marks=((w.source, QPoint(w.source.width() - 38, 16)), (w.baud, QPoint(w.baud.width() // 2, 38)), (w.platform, QPoint(w.platform.width() - 38, 16)), (w.connect_button, QPoint(w.connect_button.width() + 12, 17)), (w.auto_check, QPoint(-14, w.auto_check.height() // 2)), (w.terminal_button, QPoint(w.terminal_button.width() + 12, 17)))); w.show_manual(False)
         self.pick(PORT); self.snap("port", marks=((w.details, QPoint(190, 14)), w.configure_button))
         def edit(d):
@@ -94,6 +103,25 @@ class Pictures(fixture.AutoWindowTests):
         w.tabs.setCurrentWidget(page); page.arrange(); page.items[me.id].setSelected(True)
         self.snap("plan", marks=(self.button(page, "Add device"), self.button(page, "Connect two"), self.button(page, "Tidy up"), (page.side, QPoint(page.side.width() - 24, 16)), self.button(page, "Save picture")))
         page.side.setCurrentIndex(1); self.snap("addresses", marks=(self.button(page, "Add network"), page.stage))
+
+    def tools(self):
+        """The Tools menu's windows, and the first page of a rescue."""
+        w = self.window; self.snap("tools", marks=((w.tools_button, QPoint(w.tools_button.width() // 2, w.tools_button.height() + 10)),))
+        done = []
+        def health(d):
+            tree = d.findChildren(QTreeWidget)[0]; item = next(i for i in tree.findItems("loop protection", Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive)); tree.setCurrentItem(item); done.append(self.dialog("health", NO, lambda d: (after(d.stage),))(d)); return NO
+        with patch.object(HealthDialog, "exec", health): w.check_health(); self.until(lambda: done and not w.busy)
+        def sfp(d):
+            d.show(); d.tabs.setCurrentIndex(2); d.sfp_button.click(); self.until(lambda: d.task is None)
+            d.table.selectRow(2); d.show_module(2)
+            return self.dialog("sfp", NO, lambda d: (after(d.sfp_button), (d.table, QPoint(d.table.width() - 24, 110))))(d)
+        with patch.object(PortTestDialog, "exec", sfp): w.find_and_test()
+        old = record(w.device) | {"name": "OLD-ACCESS", "serials": ["FDO0000X000"]}
+        service = Service(DemoTransport(new=True), Store(tempfile.mkdtemp())); service.connect()
+        d = ReplaceDialog(service.discover_all(), [old], w)
+        self.dialog("replace", NO, lambda d: ((d.source, QPoint(d.source.width() - 40, 17)), (d.table, QPoint(d.table.width() - 250, 60)), (d.notes, QPoint(d.notes.width() - 24, 60)), d.stage_button))(d)
+        d = RescueDialog([("COM3 — USB Serial Port", "COM3")], None, w); d.owner.setChecked(True)
+        self.dialog("rescue", NO, lambda d: (after(d.keep), after(d.owner), d.next))(d)
 
     def test_new_switch(self):
         self.respond.demo, w = DemoTransport(new=True), self.window; demo = self.respond.demo

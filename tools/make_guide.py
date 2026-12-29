@@ -34,11 +34,11 @@ def page():
     def slug(match):
         text = re.sub("<[^>]+>", "", match[2]); return f'<h{match[1]} id="{re.sub(r"[^a-z0-9 -]", "", text.lower()).replace(" ", "-")}">{match[2]}</h{match[1]}>'
     html = re.sub(r"<h([23])>(.*?)</h\1>", slug, html)
-    wide = {"start", "device", "port", "staged", "trial", "saved", "plan", "addresses", "history", "settings"}
+    wide = {"start", "device", "port", "staged", "trial", "saved", "plan", "addresses", "history", "settings", "tools", "sfp", "replace", "health"}
     html = re.sub(r'<p><img src="([^"]+/([^/"]+)\.png)" alt="([^"]*)" ?/?></p>', lambda m: f'<figure class="{"window" if m[2] in wide else "dialog"}"><img src="{(DOCS / m[1]).as_uri()}" alt="{m[3]}"><figcaption>{m[3]}</figcaption></figure>', html)
     html = re.sub(r"\((\d)\)", r'<span class="n">\1</span>', html)
     html = re.sub(r'href="([A-Z_]+\.md)"', rf'href="{ONLINE}\1"', html)
-    html = html.replace("[ ] ", "&#9744;&ensp;").replace("<ul>\n<li>&#9744;", '<ul class="check">\n<li>&#9744;').replace('<h2 id="12-', '<h2 class="keep" id="12-')
+    html = html.replace("[ ] ", "&#9744;&ensp;").replace("<ul>\n<li>&#9744;", '<ul class="check">\n<li>&#9744;').replace('<h2 id="13-', '<h2 class="keep" id="13-')
     return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>How to use Network Provisioning Studio</title><style>{STYLE}</style></head><body>{html}</body></html>'
 
 
