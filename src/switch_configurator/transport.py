@@ -374,6 +374,7 @@ class DemoTransport:
         self.saved, self.domain, self.addresses, self.gateway, self.users, self.lines, self.keys, self.crypto = "", "", {}, "", {}, [], False, True
         self.vlans = {1: "default"} if new else {1: "default", 10: "STAFF", 20: "VOICE", 30: "SECURITY", 99: "MANAGEMENT"}
         self.context, self.bundles = None, {}
+        self.web, self.vstack, self.scramble = not new, None, False  # vstack None: this model does not have Smart Install
         for number in range(1, 29):
             name = ("GigabitEthernet1/0/" + str(number)) if number <= 24 else ("TenGigabitEthernet1/1/" + str(number - 24))
             p = Port(name)
@@ -390,6 +391,8 @@ class DemoTransport:
 
     def running(self):
         lines = ["version 17.9", "hostname " + self.host, "!"] + [f"username {name} privilege 15 secret 9 $9$simulated" for name in self.users]
+        if self.scramble: lines.insert(1, "service password-encryption")
+        if self.web: lines.append("ip http server")
         if self.domain: lines.append("ip domain name " + self.domain)
         for number, name in sorted(self.vlans.items()): lines += [f"vlan {number}", f" name {name}", "!"]
         for name, port in self.ports.items():
@@ -451,6 +454,11 @@ class DemoTransport:
         if command == "show inventory": return 'NAME: "Switch 1", DESCR: "Demo Catalyst 9300"\nPID: C9300-24P, VID: V01, SN: SIMULATED'
         if command == "show switch": return "Switch# Role Mac Address Priority Version State\n*1 Active 0000.0000.0001 15 V01 Ready"
         if command == "write memory": self.saved = self.running(); return "Building configuration...\n[OK]"
+        if command == "show vstack config" and self.vstack is not None: return f" Role: Client (SmartInstall {'enabled' if self.vstack else 'disabled'})\n Vstack Director IP address: 0.0.0.0"
+        if command in ("vstack", "no vstack") and self.vstack is not None: self.vstack = command == "vstack"; return ""
+        if command in ("ip http server", "no ip http server"): self.web = command[:2] == "ip"; return ""
+        if command == "no ip http secure-server": return ""
+        if command in ("service password-encryption", "no service password-encryption"): self.scramble = command[:2] != "no"; return ""
         if command == "show ip ssh": return ("SSH Enabled - version 2.0" if self.keys else "SSH Disabled - version 1.99\n%Please create RSA keys to enable SSH (and of atleast 768 bits for SSH v2).") if self.crypto else "% Invalid input detected at '^' marker."
         if m := re.fullmatch(r"hostname (\S+)", command): self.host = m[1]; return ""
         if m := re.fullmatch(r"username (\S+) privilege 15 secret (\S+)", command): self.users[m[1]] = m[2]; return ""

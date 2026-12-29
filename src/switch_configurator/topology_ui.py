@@ -208,7 +208,7 @@ class TopologyPage(QWidget):
         for widget in (button("Add device…", self.add_device, "Plan a device you have or want to buy", True), self.connect_button,
                        button("Add this computer", self.add_computer, "Use this computer's address to start the plan"), button("Tidy up", self.arrange, "Arrange the diagram in rows")): tools.addWidget(widget)
         tools.addStretch()
-        for widget in (button("Save picture…", self.save_picture), button("Save list…", self.save_list, "A spreadsheet of every device")): tools.addWidget(widget)
+        for widget in (button("Network binder…", self.binder, "A printable document with port maps, labels, this diagram and the change history"), button("Save picture…", self.save_picture), button("Save list…", self.save_list, "A spreadsheet of every device")): tools.addWidget(widget)
         split = QSplitter(); column.addWidget(split, 1)
         self.scene = QGraphicsScene(self); self.canvas = Canvas(self.scene); self.scene.selectionChanged.connect(self.selected)
         self.list = EmptyTree(COLUMNS, "No devices yet. Connect to one, or choose Add device."); self.list.currentItemChanged.connect(self.listed)
@@ -409,8 +409,21 @@ class TopologyPage(QWidget):
     def picture(self):
         area = self.scene.itemsBoundingRect().adjusted(-30, -30, 30, 30); scale = min(2.0, 12000 / max(area.width(), area.height()))
         image = QImage(int(area.width() * scale), int(area.height() * scale), QImage.Format.Format_ARGB32); image.fill(QColor(FIELD))
-        self.scene.clearSelection(); p = QPainter(image); p.setRenderHint(QPainter.RenderHint.Antialiasing); self.scene.render(p, QRectF(image.rect()), area); p.end()
+        kept = self.chosen(); self.scene.clearSelection(); p = QPainter(image); p.setRenderHint(QPainter.RenderHint.Antialiasing); self.scene.render(p, QRectF(image.rect()), area); p.end()
+        for ident in kept: self.items[ident].setSelected(True)
         return image
+
+    def picture_of(self, name):
+        """The diagram of any plan. Another one is drawn for a moment and then put back."""
+        shown = self.name
+        if name == shown: return self.picture()
+        try: self.name = name; self.rebuild(); return self.picture()
+        finally: self.name = shown; self.rebuild()
+
+    def binder(self):
+        from .binder_ui import BinderDialog, show
+        dialog = BinderDialog(self.store, self, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted: show(dialog.path)
 
     def save_picture(self):
         if not self.network.nodes: QMessageBox.information(self, "Save picture", "Add a device first."); return

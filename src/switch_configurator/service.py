@@ -9,6 +9,7 @@ from .vendors.library import Equipment
 from .model import ChangeSet, interface_name
 from .readback import block, with_block, with_row
 from .provisioning.console import BEFORE, RouterSession, open_session, recognize
+from . import hardening
 from .bundles import summary, touched
 from .vendors import conceal, get_driver, identify, probes
 
@@ -158,7 +159,7 @@ class Service:
     def read_change(self, known, changes):
         """Read back only what a change touched. Anything unexpected leads to a wider reading."""
         driver, names = self.driver, list(changes.ports)
-        if not driver.port_command or not names or len(names) > FEW or changes.vlans or changes.removed or changes.bundles: return self.reread(known)
+        if not driver.port_command or not names or len(names) > FEW or changes.vlans or changes.removed or changes.bundles or changes.system: return self.reread(known)
         self.log("[stage] Reading back the changed ports…")
         running, status, power = known.running, known.evidence[driver.status_command], known.evidence.get("show power inline", "")
         for name in names:
@@ -229,6 +230,7 @@ class Service:
     def preview(self, changes):
         changes = copy.deepcopy(changes)
         device = self.review_state(changes)
+        self.ask_smart_install(changes, device)
         self.driver.prepare(self, changes, device)
         generated = self.driver.commands(changes, device)
         before, after = [], []
@@ -243,6 +245,7 @@ class Service:
             old = device.bundles.get(number)
             before.append(f"{old.name}: {', '.join(old.ports)}; {old.config}\n" if old else f"Bundle {number}: (absent)\n")
             after.append(summary(patch, device, number) + "\n")
+        for key, value in changes.system.items(): before.append(hardening.words(key, not value) + "\n"); after.append(hardening.words(key, value) + "\n")
         for number in changes.removed: before.append(f"VLAN {number}: {device.vlans.get(number)}\n"); after.append(f"VLAN {number}: (absent)\n")
         diff = "".join(difflib.unified_diff(before, after, fromfile="Current configuration model", tofile="Requested configuration model"))
         return Preview(device, changes, generated, diff or "No modeled value changes. Commands will still be sent.")
@@ -252,11 +255,26 @@ class Service:
         if self.driver is None or self.driver.id != preview.device.driver_id: raise RuntimeError("Preview belongs to another platform; review again.")
         if self.driver.commands(preview.changes, preview.device) != preview.commands: raise RuntimeError("Preview was modified; review again.")
         # A bundle is more than its ports, so then the whole configuration is compared.
-        if self.newer(preview.device, list(preview.changes.ports), bool(preview.changes.bundles)) is not None:
+        if self.newer(preview.device, list(preview.changes.ports), bool(preview.changes.bundles or preview.changes.system)) is not None:
             raise RuntimeError("Configuration changed since preview. Nothing applied; generate a new preview.")
         path = self.store.begin(preview.device, preview.changes, preview.commands)
         return self.carry_out(path, lambda: self.driver.deploy(self, preview), lambda after: self.driver.verify(preview.changes, after), [*preview.changes.ports, *(n for n in touched(preview.device, preview.changes) if n not in preview.changes.ports)],
-                              lambda: self.read_change(preview.device, preview.changes), lambda: self.reread(preview.device))
+                              lambda: self.ask_smart_install(preview.changes, self.read_change(preview.device, preview.changes)), lambda: self.reread(preview.device))
+
+    def ask_smart_install(self, changes, device):
+        """This setting is not in the configuration, so it is read only when it matters."""
+        if "smart_install" in changes.system: self.read_smart_install(device)
+        return device
+
+    def read_smart_install(self, device):
+        output = self.execute(hardening.SMART_INSTALL, required=False)
+        device.system["smart_install"] = hardening.smart_install(output, self.driver.is_error(output))
+
+    def health(self, device, trial=False):
+        """Judge the switch as it was last read. Only Smart Install is asked for now."""
+        from .health import check
+        if device.driver_id == "cisco_ios": self.read_smart_install(device)
+        return check(device, trial)
 
     def carry_out(self, path, deploy, verify, ports=(), result=None, recheck=None):
         """Send reviewed commands, read the result and record how it went. recheck reads more widely, after a failure."""

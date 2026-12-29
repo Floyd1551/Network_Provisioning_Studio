@@ -1,6 +1,6 @@
 """IOS-specific parsing and generation. No GUI or serial dependencies."""
 import re
-from . import bundles
+from . import bundles, hardening
 from .model import Device, Port, ChangeSet, interface_name, physical_interface, natural_key, vlan_set
 
 # Percent-prefixed CLI diagnostics are conservative failures. Normal IOS syslog
@@ -83,6 +83,7 @@ def parse_device(outputs):
         if not physical_interface(name): continue
         port = ports.setdefault(name, Port(name))
         port.status, port.vlan, port.speed = match[3], match[4], match[6]
+        port.metadata["live_duplex"] = match[5]
         if port.vlan == "routed": port.manageable = False
     vlans = {}
     for line in outputs["show vlan brief"].splitlines():
@@ -98,6 +99,7 @@ def parse_device(outputs):
     warnings = [f"Optional discovery unavailable: {cmd}" for cmd, output in outputs.items() if ERROR.search(output)]
     device = Device(host, model[1] if model else "Unknown model", release[1] if release else "Unknown version",
                     dict(sorted(ports.items(), key=lambda item: natural_key(item[0]))), vlans, running, outputs, warnings, bundle_edits=True)
+    device.system = hardening.read(running)
     device.bundles = bundles.read(device.ports, config_blocks(running), status, r"Port-channel(\d+)", parse_port)
     return device
 
@@ -118,6 +120,7 @@ def commands(changes: ChangeSet, device: Device):
     changes.validate(device)
     result = ["configure terminal"]
     for number, name in sorted(changes.vlans.items()): result += [f"vlan {number}", f"name {name}", "exit"]
+    result += hardening.commands(changes)
     leave, join = bundles.commands(changes, device, "Port-channel", field_command)
     result += leave
     for name, patch in sorted(changes.ports.items(), key=lambda item: natural_key(item[0])):
@@ -153,4 +156,4 @@ def verify(changes, after):
     for number, name in changes.vlans.items():
         if after.vlans.get(number) != name: mismatches.append(f"VLAN {number}: name/existence mismatch")
     mismatches += [f"VLAN {number}: still present" for number in changes.removed if number in after.vlans]
-    return mismatches + bundles.verify(changes, after)
+    return mismatches + bundles.verify(changes, after) + hardening.verify(changes, after)

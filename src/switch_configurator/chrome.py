@@ -1,5 +1,4 @@
 """The parts of the window around the device: side menu, start page, history and port details."""
-from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 import re
@@ -7,9 +6,11 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl, QVariantAnimation, 
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSplitter,
     QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from .changelog import describe
 from .port_errors import explain
 from .undo import possible
 from .theme import CABLE, LINE, MUTED, PLATE, RAIL, RAISED, SOCKET, TEXT, face
+from .wording import LABELS, STATES, plain, when
 
 
 class RailButton(QAbstractButton):
@@ -179,9 +180,7 @@ class HistoryPage(QWidget):
         kept, self.root = self.folder(), str(root)
         self.list.clear()
         for stamp, device, status, path in rows:
-            try: when = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).astimezone().strftime("%d %b %Y, %H:%M")
-            except ValueError: when = stamp
-            item = QTreeWidgetItem([when, device, status[:1].upper() + status[1:]]); item.setData(0, Qt.ItemDataRole.UserRole, path)
+            item = QTreeWidgetItem([when(stamp), device, status[:1].upper() + status[1:]]); item.setData(0, Qt.ItemDataRole.UserRole, path); item.setData(2, Qt.ItemDataRole.UserRole, status)
             self.list.addTopLevelItem(item)
             if path == kept: self.list.setCurrentItem(item)
         if not self.list.currentItem(): self.commands.clear()
@@ -190,21 +189,9 @@ class HistoryPage(QWidget):
         reason = possible(item.data(0, Qt.ItemDataRole.UserRole)) if item else ""
         self.undo.setEnabled(bool(item) and not reason); self.why.setText(reason)
         if not item: self.commands.clear(); return
-        try: self.commands.setPlainText((Path(item.data(0, Qt.ItemDataRole.UserRole)) / "commands.txt").read_text(encoding="utf-8"))
+        path = item.data(0, Qt.ItemDataRole.UserRole)
+        try: self.commands.setPlainText("What changed\n" + "\n".join(describe(path, item.data(2, Qt.ItemDataRole.UserRole))) + "\n\nCommands sent\n" + (Path(path) / "commands.txt").read_text(encoding="utf-8"))
         except OSError: self.commands.setPlainText("The commands for this change are not stored as text. Open the backup folder to see its files.")
-
-
-STATES = {"connected": "Up", "notconnect": "No link", "disabled": "Turned off", "err-disabled": "Stopped by an error"}
-LABELS = {"description": "Description", "enabled": "Port", "mode": "Mode", "access_vlan": "VLAN", "voice_vlan": "Voice VLAN", "native_vlan": "Native VLAN",
-          "allowed_vlans": "Allowed VLANs", "poe": "Power (PoE)", "speed": "Speed", "duplex": "Duplex", "portfast": "PortFast", "bpduguard": "BPDU Guard"}
-
-
-def plain(key, value, vlans):
-    """One setting in words."""
-    if key == "enabled": return "Turned on" if value else "Turned off"
-    if key == "voice_vlan" and not value: return "None"
-    if key in ("access_vlan", "voice_vlan", "native_vlan"): return f"{value} {vlans.get(value, '')}".strip()
-    return str(value).capitalize() if key != "description" else value or "None"
 
 
 def rows_html(rows):

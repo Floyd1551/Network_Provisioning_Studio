@@ -28,9 +28,13 @@ from .autoconnect import AutoConnect
 from .login_ui import LoginBroker
 from .logins import LoginBook
 from .chrome import HistoryPage, Rail, StartPage, STATES, port_html, rows_html
+from .binder import record
+from .binder_ui import keep_current
 from .bundle_ui import BundleEditor
 from .cycle import ChangeStrip
 from .dialogs import ReportDialog, ReviewDialog, SetupDialog
+from .health import check
+from .health_ui import HealthDialog
 from .first_setup import Answers, looks_new, supported
 from .risks import risks
 from .undo import possible, reverse
@@ -280,7 +284,8 @@ class Window(QMainWindow):
         self.vlan_button = button("Create or rename VLAN…", self.create_vlan)
         self.setup_button = button("First-time setup…", self.first_setup)
         self.setup_button.setToolTip("Give a new or erased switch its name, address and login")
-        for widget in (self.vlan_button, self.setup_button, self.wizard_button): toolbar.addWidget(widget)
+        self.health_button = button("Health check…", self.check_health); self.health_button.setToolTip("Look for risky or wasteful settings, and stage the fixes you want")
+        for widget in (self.health_button, self.vlan_button, self.setup_button, self.wizard_button): toolbar.addWidget(widget)
         work.addLayout(toolbar)
         self.ports = PortPanel()
         self.ports.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -640,7 +645,7 @@ class Window(QMainWindow):
         self.reading = False
         if isinstance(device, RouterSession): self.connection_activity.end(self.ready_text); return
         if device is not self.device or self.closing: return
-        if isinstance(device, Equipment): self.connection_activity.end(self.ready_text); self.topology.see(device); return
+        if isinstance(device, Equipment): self.connection_activity.end(self.ready_text); self.topology.see(device); self.document(device); return
         if found.lost:
             port = self.live_port
             self.disconnected("The device stopped answering while its neighbors were being read.")
@@ -650,6 +655,7 @@ class Window(QMainWindow):
         found.add_to(device)
         self.show_device(device)
         self.topology.see(device)
+        self.document(device)
         note = " Neighbors and addresses are incomplete: " + found.problem if found.problem else ""
         self.connection_activity.end(self.ready_text + note)
 
@@ -721,7 +727,7 @@ class Window(QMainWindow):
         self.terminal_button.setEnabled(not self.busy and self.source.currentData() is not None)
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
         self.equipment.setEnabled(available)
-        for widget in (self.vlan_button, self.wizard_button): widget.setEnabled(available)
+        for widget in (self.health_button, self.vlan_button, self.wizard_button): widget.setEnabled(available)
         for widget in (self.ports, self.view, self.search): widget.setEnabled(available or (self.device is not None and self.reading))
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
         self.preview_button.setEnabled(available and bool(self.changes))
@@ -840,6 +846,7 @@ class Window(QMainWindow):
         self.connection_activity.end(self.ready_text)
         self.provisioning.adopt(session.service, session.snapshot)
         self.topology.see(session.snapshot)
+        self.document(session.snapshot)
         self.tabs.setCurrentWidget(self.provisioning); self.show_header()
 
     def discovered(self, device):
@@ -1046,7 +1053,7 @@ class Window(QMainWindow):
             item.setSelected(port.name in selected and bool(item.flags()))
         if view: self.ports.show_cards([(name, len(list(ports))) for name, ports in groupby(values, key=group_name)])
         else: self.ports.show_panel(members)
-        parts = [f"{count} {word}{'s' * (count != 1)}" for count, word in ((len(self.changes.ports), "port"), (len(self.changes.bundles), "bundle"), (len(self.changes.vlans) + len(self.changes.removed), "VLAN")) if count]
+        parts = [f"{count} {word}{'s' * (count != 1)}" for count, word in ((len(self.changes.ports), "port"), (len(self.changes.bundles), "bundle"), (len(self.changes.system), "switch-wide setting"), (len(self.changes.vlans) + len(self.changes.removed), "VLAN")) if count]
         self.pending.setText("Waiting to be applied: " + " and ".join(parts) if parts else "No changes waiting")
         used = sorted({int(port.vlan) for port in self.device.ports.values() if port.vlan.isdigit()})
         statuses = {port.status for port in self.device.ports.values()}
@@ -1128,6 +1135,29 @@ class Window(QMainWindow):
                 return
             self.changes = candidate
             self.render_ports()
+
+    def document(self, device):
+        """Remember what was read, and write the binder again when the user wants that."""
+        try:
+            findings = check(device).findings if hasattr(device, "vlans") and not isinstance(device, Equipment) and hasattr(device, "bundles") else ()
+            self.store.remember(record(device, findings))
+        except Exception as error: LOG.exception("The binder record was not kept"); self.status.setText(f"What was read could not be kept for the binder: {error}"); return
+        def write():
+            if self.closing: return
+            problem = keep_current(self.store, self.topology)
+            if problem: self.status.setText(problem)
+        QTimer.singleShot(0, write)
+
+    def check_health(self):
+        if self.busy or not self.device or isinstance(self.device, Equipment): return
+        device, service = self.device, self.service
+        def ready(report):
+            if self.busy: QTimer.singleShot(50, lambda: ready(report)); return
+            dialog = HealthDialog(device, report, self.changes, self); dialog.exec()
+            if not dialog.staged: return
+            self.changes = dialog.changes; self.tabs.setCurrentIndex(0); self.render_ports()
+            self.status.setText("Fixes staged. Choose Review and apply to see the exact commands.")
+        self.run("Checking the switch…", lambda: service.health(device, self.standing[0] == "trial"), ready)
 
     def create_vlan(self):
         number, ok = QInputDialog.getInt(self, "VLAN", "VLAN ID", 40, 1, 4094)

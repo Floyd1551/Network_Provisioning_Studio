@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from .bundles import VLAN_KEYS, carried, moves
+from .hardening import SETTINGS
 from .model import ChangeSet
 from .vendors import get_driver
 
@@ -14,7 +15,7 @@ def record(path):
 def possible(path):
     """Why this change cannot be undone here, or an empty text."""
     data = record(path)
-    if not data.get("ports") and not data.get("vlans") and not data.get("bundles"): return "Nothing on the switch's ports or VLANs was changed here."
+    if not data.get("ports") and not data.get("vlans") and not data.get("bundles") and not data.get("system"): return "Nothing on the switch's ports or VLANs was changed here."
     if "before" not in data: return "This change was made before undo was added, or on a device whose changes cannot be undone here. Its backup is still in the folder."
     if "after" not in data: return "The result of this change was never read, so it cannot be undone safely. Its backup is still in the folder."
     return ""
@@ -34,6 +35,11 @@ def reverse(path, device):
         elif name is not None: changes.vlans[number] = name
         elif device.driver_id == "cisco_ios": changes.removed.append(number)
         else: notes.append(f"VLAN {number} was created by this change and stays. Delete it in Raw console if you do not want it.")
+    for key, old in before.get("system", {}).items():
+        made, now = after["system"].get(key), device.system.get(key)
+        if old is None or old == made or now == old: continue
+        if now is not None and now != made: notes.append(f"{SETTINGS[key].title} was changed again later, so it is left alone."); continue
+        changes.system[key] = old
     left = set()  # ports of bundles that stay as they are
     for number, old in before.get("bundles", {}).items():
         number = int(number); made, now = after["bundles"].get(str(number)), device.bundles.get(number)

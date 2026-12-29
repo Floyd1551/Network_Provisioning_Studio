@@ -114,6 +114,7 @@ class Device:
     links: dict = field(default_factory=dict)  # how to read this family's neighbor and address tables
     choices: dict = field(default_factory=dict)  # values this family accepts, where they differ from the usual ones
     bundles: dict[int, Bundle] = field(default_factory=dict)
+    system: dict = field(default_factory=dict)  # switch-wide settings, see hardening.py
     bundle_edits: bool = False  # whether bundles can be changed on this family
     trunk_edits: bool = True  # whether trunk commands are known for this software version
     settled: bool = False  # read back after a change, with everything else kept from the reading before it
@@ -125,8 +126,9 @@ class ChangeSet:
     vlans: dict[int, str] = field(default_factory=dict)
     removed: list[int] = field(default_factory=list)  # VLANs to delete, used when undoing their creation
     bundles: dict[int, dict] = field(default_factory=dict)  # see bundles.py
+    system: dict[str, bool] = field(default_factory=dict)  # see hardening.py; True is the safe setting
 
-    def __bool__(self): return bool(self.ports or self.vlans or self.removed or self.bundles)
+    def __bool__(self): return bool(self.ports or self.vlans or self.removed or self.bundles or self.system)
 
     def validate(self, device: Device):
         if not self:
@@ -140,8 +142,9 @@ class ChangeSet:
             if number not in device.vlans or number == 1 or number in self.vlans or 1002 <= number <= 1005: raise ValueError(f"VLAN {number} cannot be deleted.")
             used = [name for name, port in device.ports.items() if number in [(port.config | self.ports.get(name, {})).get(key) for key in ("access_vlan", "voice_vlan", "native_vlan")]]
             if used: raise ValueError(f"VLAN {number} is still used by {', '.join(used[:3])}.")
-        from .bundles import validate
-        leaving = validate(self, device)
+        from . import bundles, hardening
+        hardening.validate(self, device)
+        leaving = bundles.validate(self, device)
         allowed = {"description", "enabled", "mode", "access_vlan", "voice_vlan", "native_vlan",
                    "allowed_vlans", "poe", "speed", "duplex", "portfast", "bpduguard"}
         for name, patch in self.ports.items():

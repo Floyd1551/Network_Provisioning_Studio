@@ -15,6 +15,7 @@ class Store:
         with self.db() as db:
             db.execute("CREATE TABLE IF NOT EXISTS profiles (name TEXT PRIMARY KEY, patch TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, date TEXT, device TEXT, status TEXT, path TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS records (device TEXT, model TEXT, date TEXT, data TEXT NOT NULL, PRIMARY KEY (device, model))")
             db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
     @contextmanager
@@ -38,6 +39,16 @@ class Store:
     def set_setting(self, key, value):
         with self.db() as db: db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
 
+    def remember(self, record):
+        """Keep what was last read from a device, for the binder. It holds no configuration text."""
+        with self.db() as db: db.execute("INSERT OR REPLACE INTO records VALUES (?,?,?,?)", (record["name"], record["model"], record["date"], json.dumps(record)))
+
+    def records(self):
+        with self.db() as db: return [json.loads(data) for data, in db.execute("SELECT data FROM records ORDER BY device COLLATE NOCASE, model")]
+
+    def forget(self, name, model):
+        with self.db() as db: db.execute("DELETE FROM records WHERE device=? AND model=?", (name, model))
+
     def begin(self, device, changes, commands):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         ident = stamp + "-" + uuid.uuid4().hex[:8]
@@ -45,7 +56,7 @@ class Store:
         path.mkdir(parents=True)
         (path / "before.cfg").write_text(device.running, encoding="utf-8")
         (path / "commands.txt").write_text("\n".join(commands), encoding="utf-8")
-        intent = {"driver": device.driver_id, "platform": device.platform, "hostname": device.hostname, "model": getattr(device, "model", ""), "ports": changes.ports, "vlans": changes.vlans, "removed": changes.removed, "bundles": changes.bundles}
+        intent = {"driver": device.driver_id, "platform": device.platform, "hostname": device.hostname, "model": getattr(device, "model", ""), "ports": changes.ports, "vlans": changes.vlans, "removed": changes.removed, "bundles": changes.bundles, "system": changes.system}
         if changes.bundles: intent["members"] = touched(device, changes)
         if hasattr(device, "ports"): intent["before"] = self.settings(device, intent)
         (path / "intent.json").write_text(json.dumps(intent, indent=2), encoding="utf-8")
@@ -66,7 +77,8 @@ class Store:
         """The settings of everything a change touches, kept so that the change can be undone."""
         numbers = sorted({int(n) for n in intent["vlans"]} | set(intent["removed"]))
         return {"ports": {name: copy.deepcopy(device.ports[name].config) for name in dict.fromkeys([*intent["ports"], *intent.get("members", ())]) if name in device.ports}, "vlans": {str(n): device.vlans.get(n) for n in numbers},
-                "bundles": {str(n): dict(ports=list(b.ports), protocol=b.protocol, **b.config) if (b := device.bundles.get(int(n))) else None for n in intent.get("bundles", ())}}
+                "bundles": {str(n): dict(ports=list(b.ports), protocol=b.protocol, **b.config) if (b := device.bundles.get(int(n))) else None for n in intent.get("bundles", ())},
+                "system": {key: device.system.get(key) for key in intent.get("system", ())}}
 
     def standing(self, device, normalize):
         """("trial", folder) when the latest change runs but was not written to memory, ("kept", "") when it was, else ("", "")."""
@@ -82,5 +94,5 @@ class Store:
             except (OSError, ValueError): continue
         return "", ""
 
-    def history(self):
-        with self.db() as db: return db.execute("SELECT date,device,status,path FROM history ORDER BY date DESC, rowid DESC LIMIT 100").fetchall()
+    def history(self, limit=100):
+        with self.db() as db: return db.execute("SELECT date,device,status,path FROM history ORDER BY date DESC, rowid DESC LIMIT ?", (limit,)).fetchall()

@@ -41,6 +41,7 @@ def risks(device, changes, own_macs=(), over_network=False):
         apart = [device.bundles[n].name for n, patch in changes.bundles.items() if patch.get("ports") == []]
         found.append("Both ends of a bundle must match. Make the same change on the device at the other end, or these links may stay down." if not apart else
                      f"{' and '.join(apart)} will become separate links. If they still lead to the same device, spanning tree should keep all but one of them idle. Without it they form a loop, so unplug the extra cables first.")
+    if changes.system.get("http") or changes.system.get("https"): found.append("The switch's own web page stops working. Programs that manage the switch through it stop working too.")
     if over_network and (bundled or any(set(patch) - HARMLESS for patch in changes.ports.values())) and not any("this computer" in text for text in found):
         found.append("You are connected over the network, and the port you use could not be worked out. A console cable is safer for this change.")
     return found

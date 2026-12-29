@@ -76,8 +76,8 @@ QTabBar::tab:selected {{ color:{TEXT}; border-bottom:3px solid {CABLE}; }}
 QGroupBox {{ border:1px solid {LINE}; border-radius:6px; margin-top:16px; padding-top:20px; font-weight:600; }}
 QGroupBox::title {{ subcontrol-origin:margin; left:12px; color:{MUTED}; }}
 QCheckBox {{ spacing:8px; }}
-QCheckBox::indicator {{ width:14px; height:14px; border:1px solid {MUTED}; border-radius:3px; background:{FIELD}; }}
-QCheckBox::indicator:checked {{ background:{CABLE}; border-color:{CABLE}; }}
+QCheckBox::indicator, QListWidget::indicator {{ width:14px; height:14px; border:1px solid {MUTED}; border-radius:3px; background:{FIELD}; }}
+QCheckBox::indicator:checked, QListWidget::indicator:checked {{ background:{CABLE}; border-color:{CABLE}; }}
 QCheckBox::indicator:disabled {{ border-color:{LINE}; }}
 QProgressBar {{ background:{RAISED}; border:none; border-radius:2px; }}
 QProgressBar::chunk {{ background:{CABLE}; }}
