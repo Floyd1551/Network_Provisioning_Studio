@@ -57,6 +57,7 @@ class Driver:
     running_command = "show running-config"
     setup = ("terminal length 0",)
     optional = ()
+    live = ()  # optional commands whose answers change with the ports
     neighbor_commands = ()
     address_commands = ()  # alternatives; the first one the device accepts is used
     capabilities = CORE
@@ -69,12 +70,18 @@ class Driver:
     save_check = ""  # otherwise, read this and compare it with the running configuration
     save_same = ""  # or look for this in its answer
     reason_command = ""  # says why the device stopped a port; asked only when it stopped one
+    stamp_command = ""  # shows when the configuration last changed, without the configuration itself
+    port_command = port_status = port_power = ""  # the same answers as the full commands, for one port
     kind = "switch"
     prompt = ""  # libraries name the prompt style their family uses
     ssh = ""
     trunk_edits = True
 
     def conceal(self, output): return output  # removes secrets before anything is shown or stored
+
+    def clean(self, command, output): return output  # removes what is not part of the answer
+
+    def stamp(self, text): return ""  # when the configuration last changed, or nothing if the device does not say
 
 
     @property
@@ -88,7 +95,7 @@ class Driver:
 
     def normalize_config(self, text):
         return "\n".join(line.rstrip() for line in text.splitlines() if not re.match(
-            r"^(?:Building configuration|Current configuration|! Last configuration|! NVRAM config|!Time:|# Generated|ntp clock-period |\s*$)", line))
+            r"^(?:Building configuration|Current configuration|! Last configuration|! No configuration change|! NVRAM config|!Time:|# Generated|ntp clock-period |\s*$)", line))
 
     def validate(self, changes, device):
         if device.driver_id != self.id: raise ValueError("Device/driver mismatch; reconnect.")
@@ -150,6 +157,7 @@ class CiscoIOS(Driver):
     status_command = "show interfaces status"
     vlan_command = "show vlan brief"
     optional = ("show inventory", "show switch", "show power inline")
+    live = ("show power inline",)
     neighbor_commands = ("show cdp neighbors detail", "show lldp neighbors detail", "show lldp neighbors")
     address_commands = ("show mac address-table", "show mac-address-table")
     capabilities = frozenset(Port("unused").config)
@@ -157,6 +165,20 @@ class CiscoIOS(Driver):
     reason_command = port_errors.COMMAND
     experimental = False
     save_command, save_confirmed = "write memory", r"\[OK\]"
+    stamp_command = "show running-config | include configuration change"
+    port_command, port_status, port_power = "show running-config interface {}", "show interfaces {} status", "show power inline {}"
+
+    def clean(self, command, output):
+        """Log messages can be printed in the middle of an answer. They are not part of it."""
+        output = "\n".join(line for line in output.splitlines() if not ios.LOG_LINE.match(line))
+        at = re.search(r"(?m)^.*Current configuration : ", output) if command == self.running_command else None
+        return output[at.start():] if at else output
+
+    def normalize_config(self, text): return super().normalize_config(self.clean(self.running_command, text))
+
+    def stamp(self, text):
+        found = re.search(r"(?m)^! Last configuration change at .*\S", text)
+        return found[0] if found else ""
 
     def matches(self, text):
         return super().matches(text) and not re.search(r"NX-OS|Nexus Operating", text, re.I)

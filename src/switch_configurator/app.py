@@ -1180,7 +1180,7 @@ class Window(QMainWindow):
         self.update_controls()
 
     def preview_changes(self):
-        self.run("Capturing current configuration and generating preview…", lambda: self.service.preview(self.changes), self.show_preview)
+        self.run("Preparing the review…", lambda: self.service.preview(self.changes), self.show_preview)
 
     def show_preview(self, preview):
         # Queue the modal review until the worker has finished, so apply can start a new worker.
@@ -1193,7 +1193,7 @@ class Window(QMainWindow):
         pages = (("What changes", preview.diff), ("Current configuration", preview.device.running))
         dialog = ReviewDialog(self.target(preview.device), preview.commands, pages, preview.device.persistence, warnings, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.run_device("Applying commands and verifying resulting state…", lambda: self.service.apply(preview), self.applied)
+            self.run_device("Applying and checking the change…", lambda: self.service.apply(preview), self.applied)
 
     def applied(self, result):
         device, path, warnings = result

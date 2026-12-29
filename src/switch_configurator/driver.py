@@ -6,6 +6,8 @@ from .model import Device, Port, ChangeSet, interface_name, physical_interface, 
 # facility-severity-mnemonic messages are distinct from command diagnostics.
 ERROR = re.compile(r"(?im)^[ \t]*(?:%(?![A-Z0-9_]+-\d-|Warning:\s*portfast should only|Portfast has been configured)|(?:Error|Invalid input|Incomplete command|Ambiguous command):?|Command rejected|This command is not supported|Command not supported|Command is not allowed)")
 
+LOG_LINE = re.compile(r"^(?:[*.]?[A-Z][a-z]{2} +\d|\d+:|%|[*.]).*?%?[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)?-[0-7]-[A-Z0-9_]+: ")
+
 
 def config_blocks(text):
     blocks = {}

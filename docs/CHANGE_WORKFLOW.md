@@ -10,6 +10,20 @@ The strip under the ports shows where a change is.
 
 Juniper switches keep a change as soon as it is applied, so step 3 is not needed there.
 
+## What is read again after a change
+
+Changing a few ports does not read the whole device again. On Cisco IOS and IOS-XE:
+
+- Before the review, and again just before sending, the app asks when the configuration last changed. If that moved, it reads the whole configuration: the review then starts from the new one, and a change that was already reviewed is not sent. The settings of the ports in the change are also compared line by line.
+- Afterwards it reads back only those ports: settings, link and power. The software version, hardware and neighbors are kept from before.
+- More than 12 ports, VLAN changes, a failure, or a switch that does not say when it was last changed: the whole configuration and the port tables are read, but still not the software version.
+
+Other brands compare the whole configuration each time and skip only the software, hardware and neighbors.
+
+If someone else changes another port in the few seconds while yours is being applied, the app cannot see that until you press **Refresh**. Writing to memory always compares the whole configuration first, so such a change is never saved unnoticed.
+
+A port that just came up shows its neighbor after the next **Refresh**.
+
 ## Warnings before you apply
 
 The review warns when a change touches a port that leads to another switch or router, a trunk, a port with several devices behind it, or the port this computer uses. The warnings depend on what the switch reports about its neighbors. **No warning does not mean no risk.**

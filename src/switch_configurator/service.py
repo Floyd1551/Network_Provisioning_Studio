@@ -2,12 +2,17 @@ import copy
 import difflib
 import re
 from dataclasses import dataclass, field
+import time
 from . import port_errors
 from .connected import ERROR, Links, attach, read_links
 from .vendors.library import Equipment
-from .model import ChangeSet
+from .model import ChangeSet, interface_name
+from .readback import block, with_block, with_row
 from .provisioning.console import BEFORE, RouterSession, open_session, recognize
 from .vendors import conceal, get_driver, identify, probes
+
+FEW = 12  # up to this many changed ports are read one by one; beyond that, whole tables are faster
+
 
 @dataclass
 class Preview:
@@ -25,6 +30,7 @@ class Connected:
     problem: str = ""
     lost: bool = False
     reasons: dict = field(default_factory=dict)  # why the device stopped each stopped port
+    kept: bool = False  # nothing was read, because only a change was read back
 
     def add_to(self, device):
         attach(device, self.links); device.evidence |= self.outputs
@@ -37,6 +43,8 @@ class Service:
         self.transport, self.store, self.log = transport, store, log
         self.driver = None if driver_id == "auto" else get_driver(driver_id)
         self.routed = False
+        self.known = None  # the last reading of this switch
+        self.settle = 0 if transport.simulated else 5  # seconds a link gets to come back up after a change
         self.seen = ""  # what an unknown device said about itself
         self.secrets = ()  # passwords being sent now; they never reach the log, the history or an error message
 
@@ -102,12 +110,82 @@ class Service:
     def discover(self):
         if self.driver is None: raise RuntimeError("Connect and identify a platform first.")
         self.log("[stage] Reading device configuration and interface status…")
-        outputs = {cmd: self.execute(cmd) for cmd in self.driver.required}
-        for cmd in self.driver.optional: outputs[cmd] = self.execute(cmd, required=False)
-        return self.driver.parse(outputs)
+        outputs = {cmd: self.read(cmd) for cmd in self.driver.required}
+        for cmd in self.driver.optional: outputs[cmd] = self.read(cmd, required=False)
+        self.known = self.driver.parse(outputs)
+        return self.known
+
+    def read(self, command, required=True): return self.driver.clean(command, self.execute(command, required))
+
+    def reread(self, known, outputs=()):
+        """Read the settings and port states again, but not the software, the hardware or what is plugged in."""
+        self.log("[stage] Reading settings and port states…")
+        outputs = dict(outputs)
+        for cmd in self.driver.required:
+            if cmd != self.driver.version_command and cmd not in outputs: outputs[cmd] = self.read(cmd)
+        for cmd in self.driver.live:
+            if cmd in known.evidence: outputs[cmd] = self.read(cmd, required=False)
+        return self.rebuild(known, outputs)
+
+    def rebuild(self, known, outputs):
+        """The device as known, with newer answers in place of the old ones."""
+        used = {cmd: known.evidence[cmd] for cmd in (*self.driver.required, *self.driver.optional) if cmd in known.evidence}
+        device = self.driver.parse(used | outputs)
+        device.evidence, device.settled = known.evidence | device.evidence, True
+        for name, port in device.ports.items():
+            old = known.ports.get(name)
+            if old is None: continue
+            if port.status == old.status: port.neighbors, port.neighbor, port.addresses = old.neighbors, old.neighbor, old.addresses
+            elif port.status != "connected": port.neighbors, port.neighbor, port.addresses = [], "None reported", []
+            if port.status == old.status and "stopped" in old.metadata: port.metadata["stopped"] = old.metadata["stopped"]
+        if self.driver.reason_command and any(p.status == "err-disabled" and "stopped" not in p.metadata for p in device.ports.values()):
+            for name, reason in port_errors.read(self.read(self.driver.reason_command, required=False)).items():
+                if name in device.ports: device.ports[name].metadata["stopped"] = reason
+        self.known = device
+        return device
+
+    def newer(self, device, names=()):
+        """The device's configuration if it is no longer the one in this reading, or None. names are checked line by line."""
+        self.log("[stage] Checking that nothing else changed…")
+        stamp = self.driver.stamp(device.running)
+        # The stamp moves when someone leaves configuration mode, so ports about to be changed are compared as well.
+        if stamp and len(names) <= FEW and self.driver.stamp(self.read(self.driver.stamp_command, required=False)) == stamp \
+                and all(block(self.read(self.driver.port_command.format(name), required=False), name) == block(device.running, name) for name in names): return None
+        running, same = self.read(self.driver.running_command), self.driver.normalize_config
+        return None if same(running) == same(device.running) else running
+
+    def read_change(self, known, changes):
+        """Read back only what a change touched. Anything unexpected leads to a wider reading."""
+        driver, names = self.driver, list(changes.ports)
+        if not driver.port_command or not names or len(names) > FEW or changes.vlans or changes.removed: return self.reread(known)
+        self.log("[stage] Reading back the changed ports…")
+        running, status, power = known.running, known.evidence[driver.status_command], known.evidence.get("show power inline", "")
+        for name in names:
+            lines = block(self.read(driver.port_command.format(name), required=False), name)
+            if not lines or not block(running, name): return self.reread(known)
+            running = with_block(running, name, lines)
+        stamp = driver.stamp(self.read(driver.stamp_command, required=False))
+        running, marked = re.subn(r"(?m)^! (?:Last|No) configuration change.*$", lambda _: stamp, running, count=1)
+        if not stamp or not marked: return self.reread(known)
+        running = re.sub(r"(?m)^Current configuration : .*\n", "", running)  # its size is no longer right
+        def row(name): return lambda line: bool(line.split()) and interface_name(line.split()[0]) == name
+        end = time.monotonic() + self.settle  # shared by all ports
+        for name, patch in changes.ports.items():
+            belongs = row(name)
+            while True:
+                table = with_row(status, belongs, self.read(driver.port_status.format(name), required=False))
+                if table is None: return self.reread(known)
+                waiting = re.search(r"\snotconnect\s", next(filter(belongs, table.splitlines()))) and (patch.get("enabled") or known.ports[name].status == "connected")
+                if not waiting or time.monotonic() >= end: break
+                time.sleep(1)
+            status = table
+            if known.ports[name].poe != "unknown" and {"enabled", "poe"} & set(patch): power = with_row(power, belongs, self.read(driver.port_power.format(name), required=False)) or power
+        outputs = {driver.running_command: running, driver.status_command: status}
+        return self.rebuild(known, outputs | ({"show power inline": power} if power else {}))
 
     def read_connected(self, device):
         if isinstance(device, (Equipment, RouterSession)): return Connected(Links(None, None), {})
+        if device.settled: return Connected(Links(None, None), {}, kept=True)
         outputs, problem, lost, answers, reasons = {}, "", False, {"neighbor": [], "address": []}, {}
         try:
             if self.driver.reason_command and any(port.status == "err-disabled" for port in device.ports.values()):
@@ -137,9 +215,19 @@ class Service:
         found.add_to(device)
         return device
 
+    def review_state(self, changes):
+        """The switch as it is now, reading no more than is needed to be sure of it."""
+        known, driver = self.known, self.driver
+        if known is None or driver.version_command not in known.evidence: return self.discover()
+        running = self.newer(known)
+        if running is not None: return copy.deepcopy(self.reread(known, {driver.running_command: running}))
+        vlans = changes.vlans or changes.removed or any({"access_vlan", "voice_vlan", "native_vlan", "allowed_vlans"} & set(patch) for patch in changes.ports.values())
+        if vlans and driver.vlan_command and driver.vlan_command != driver.running_command: known = self.rebuild(known, {driver.vlan_command: self.read(driver.vlan_command)})
+        return copy.deepcopy(known)
+
     def preview(self, changes):
         changes = copy.deepcopy(changes)
-        device = self.discover()
+        device = self.review_state(changes)
         self.driver.prepare(self, changes, device)
         generated = self.driver.commands(changes, device)
         before, after = [], []
@@ -155,17 +243,17 @@ class Service:
         return Preview(device, changes, generated, diff or "No modeled value changes. Commands will still be sent.")
 
     def apply(self, preview):
-        # Full running-config comparison protects the reviewed snapshot from concurrent edits.
+        # Comparing with the reviewed snapshot protects it from concurrent edits.
         if self.driver is None or self.driver.id != preview.device.driver_id: raise RuntimeError("Preview belongs to another platform; review again.")
         if self.driver.commands(preview.changes, preview.device) != preview.commands: raise RuntimeError("Preview was modified; review again.")
-        current = self.execute(self.driver.running_command)
-        if self.driver.normalize_config(current) != self.driver.normalize_config(preview.device.running):
+        if self.newer(preview.device, list(preview.changes.ports)) is not None:
             raise RuntimeError("Configuration changed since preview. Nothing applied; generate a new preview.")
         path = self.store.begin(preview.device, preview.changes, preview.commands)
-        return self.carry_out(path, lambda: self.driver.deploy(self, preview), lambda after: self.driver.verify(preview.changes, after), preview.changes.ports)
+        return self.carry_out(path, lambda: self.driver.deploy(self, preview), lambda after: self.driver.verify(preview.changes, after), preview.changes.ports,
+                              lambda: self.read_change(preview.device, preview.changes), lambda: self.reread(preview.device))
 
-    def carry_out(self, path, deploy, verify, ports=()):
-        """Send reviewed commands, read the device again and record how it went."""
+    def carry_out(self, path, deploy, verify, ports=(), result=None, recheck=None):
+        """Send reviewed commands, read the result and record how it went. recheck reads more widely, after a failure."""
         transcript = []
         notices = []
         original_log = self.log
@@ -179,7 +267,7 @@ class Service:
         after = None
         try:
             deploy()
-            after = self.discover()
+            after = (result or self.discover)()
             mismatches = verify(after)
             if mismatches: raise RuntimeError("Verification failed:\n" + "\n".join(mismatches))
             bad_ports = [n for n in ports if after.ports[n].status in ("err-disabled", "suspended", "inactive")]
@@ -190,8 +278,9 @@ class Service:
         except Exception as error:
             capture("FAILED / PARTIAL: " + str(error))
             try:
+                after = self.known = None
                 self.driver.recover(self)
-                after = self.discover()
+                after = (recheck or self.discover)()
             except Exception as recovery: capture("After-state capture failed: " + str(recovery))
             self.store.finish(path, "failed / possibly partial", "\n".join(transcript), after)
             raise RuntimeError(f"Deployment failed; changes may be partial.\n{error}\nEvidence: {path}\nRefresh before making further changes.") from error

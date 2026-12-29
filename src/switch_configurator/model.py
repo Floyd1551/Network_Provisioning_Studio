@@ -100,6 +100,7 @@ class Device:
     persistence: str = "Changes take effect now. A reboot undoes them until they are written to memory."
     aliases: dict = field(default_factory=dict)  # short port-type names used in tables, in lower case
     links: dict = field(default_factory=dict)  # how to read this family's neighbor and address tables
+    settled: bool = False  # read back after a change, with everything else kept from the reading before it
 
 
 @dataclass

@@ -1,6 +1,7 @@
 """Synchronous transports. The GUI runs these exclusively on a worker thread."""
 from dataclasses import dataclass
 import re
+import zlib
 import threading
 import time
 from typing import Protocol
@@ -401,10 +402,20 @@ class DemoTransport:
         if self.gateway: lines.append(self.gateway)
         return "\n".join(lines + ["line con 0", "line vty 0 4"] + self.lines + ["line vty 5 15"] + self.lines + ["end"])
 
+    def stamp(self):
+        """Different for every configuration, as the time of the last change is on a real switch."""
+        return f"! Last configuration change at {zlib.crc32(self.running().encode())}"
+
     def rename(self, hostname): pass
 
     def command(self, command):
-        if command == "show running-config": return self.running()
+        if command == "show running-config": return self.stamp() + "\n" + self.running()
+        if command == "show running-config | include configuration change": return self.stamp()
+        if m := re.fullmatch(r"show running-config interface (\S+)", command):
+            return "\n".join(["Building configuration...", "", "!", "interface " + m[1]] + [" " + line for line in config_blocks(self.running())[m[1]]] + ["end"]) if m[1] in self.ports else "% Invalid input detected at '^' marker."
+        if m := re.fullmatch(r"show (?:interfaces (\S+) status|power inline (\S+))", command):
+            name = m[1] or m[2]
+            if name in self.ports: return "\n".join(line for line in DemoTransport.command(self, "show interfaces status" if m[1] else "show power inline").splitlines() if line.split()[0] in ("Port", name))
         if command == "show version": return "Cisco IOS XE Software, Version 17.9.4\nModel Number : C9300-24P\nSimulated device — no hardware attached"
         if command == "show vlan brief": return "\n".join(f"{n} {v} active" for n, v in sorted(self.vlans.items()))
         if command == "show interfaces status":
@@ -415,7 +426,7 @@ class DemoTransport:
                 result.append(f"{name} {c['description'] or ' '} {state} {'trunk' if c['mode'] == 'trunk' else c['access_vlan']} a-full a-1000 10/100/1000BaseTX")
             return "\n".join(result)
         if command == "show interfaces status err-disabled":
-            return "Port      Name               Status       Reason               Err-disabled Vlans\n" + "\n".join(f"{line.split()[0]}  Desk 15  err-disabled bpduguard" for line in self.command("show interfaces status").splitlines() if " err-disabled " in line)
+            return "Port      Name               Status       Reason               Err-disabled Vlans\n" + "\n".join(f"{line.split()[0]}  Desk 15  err-disabled bpduguard" for line in DemoTransport.command(self, "show interfaces status").splitlines() if " err-disabled " in line)
         if command == "show power inline":
             return "\n".join(f"{name} {'off' if p.config['poe'] == 'never' else 'auto'} {'on' if i < 12 and p.config['poe'] != 'never' else 'off'} {6.4 if i < 12 and p.config['poe'] != 'never' else 0.0} Ieee PD" for i, (name, p) in enumerate(self.ports.items()))
         if command == "show cdp neighbors detail":
