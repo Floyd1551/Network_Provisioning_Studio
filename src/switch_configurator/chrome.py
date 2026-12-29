@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl, QVariantAnimation, 
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSplitter,
     QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from .port_errors import explain
 from .undo import possible
 from .theme import CABLE, LINE, MUTED, PLATE, RAIL, RAISED, SOCKET, TEXT, face
 
@@ -126,12 +127,14 @@ class StartPage(QWidget):
         self.text = QLabel(); self.text.setObjectName("muted"); self.text.setTextFormat(Qt.TextFormat.PlainText); self.text.setWordWrap(True); self.text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text.setFixedWidth(460); self.text.setMinimumHeight(40); column.addWidget(self.text, 0, Qt.AlignmentFlag.AlignHCenter)
         row = QHBoxLayout(); row.addStretch()
-        self.choose = QPushButton("Choose a port myself"); self.saved = QPushButton("Open a saved device")
-        row.addWidget(self.choose); row.addWidget(self.saved); row.addStretch()
+        self.choose = QPushButton("Choose a port myself"); self.saved = QPushButton("Open a saved device"); self.manager = QPushButton("Open Device Manager"); self.manager.setObjectName("primary"); self.manager.hide()
+        row.addWidget(self.manager); row.addWidget(self.choose); row.addWidget(self.saved); row.addStretch()
         column.addSpacing(8); column.addLayout(row); column.addStretch(3)
 
-    def say(self, title, text, inserted=False):
+    def say(self, title, text, inserted=False, driver=False):
+        self.manager.setVisible(driver)
         self.title.setText(title); self.text.setText(text); self.picture.plug(inserted)
+        self.text.setFixedHeight(max(40, self.text.heightForWidth(self.text.width())))
 
 
 class EmptyTree(QTreeWidget):
@@ -215,6 +218,7 @@ def port_html(port, vlans, count, pending, connected):
     now = [("Link", STATES.get(port.status, port.status)), ("Current speed", speed), ("Current power", port.poe.capitalize() + (f", {port.watts} W" if port.watts != "—" else ""))]
     trunk = port.config["mode"] == "trunk"
     skip = {"access_vlan", "voice_vlan"} if trunk else {"native_vlan", "allowed_vlans"} if port.config["mode"] == "access" else set()
+    if port.metadata.get("stopped"): now.insert(1, ("Why", explain(port.metadata["stopped"])))
     config = [(LABELS.get(key, key), plain(key, value, vlans)) for key, value in port.config.items() if key not in skip]
     head = lambda text: f"<p style='font-family:Bahnschrift; font-size:17px; margin:0 0 6px 0'>{escape(text)}</p>"
     waiting = "<br>" + head("Waiting to be applied") + rows_html((LABELS.get(k, k), plain(k, v, vlans)) for k, v in pending.items()) if pending else ""

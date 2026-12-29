@@ -1,7 +1,8 @@
 import copy
 import difflib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from . import port_errors
 from .connected import ERROR, Links, attach, read_links
 from .vendors.library import Equipment
 from .model import ChangeSet
@@ -23,6 +24,12 @@ class Connected:
     outputs: dict
     problem: str = ""
     lost: bool = False
+    reasons: dict = field(default_factory=dict)  # why the device stopped each stopped port
+
+    def add_to(self, device):
+        attach(device, self.links); device.evidence |= self.outputs
+        for name, reason in self.reasons.items():
+            if name in device.ports: device.ports[name].metadata["stopped"] = reason
 
 
 class Service:
@@ -30,6 +37,7 @@ class Service:
         self.transport, self.store, self.log = transport, store, log
         self.driver = None if driver_id == "auto" else get_driver(driver_id)
         self.routed = False
+        self.seen = ""  # what an unknown device said about itself
         self.secrets = ()  # passwords being sent now; they never reach the log, the history or an error message
 
     def hide(self, text):
@@ -65,6 +73,7 @@ class Service:
                 self.log("> " + command)
                 output = getattr(self.transport, "probe", self.transport.command)(command)
                 output = conceal(command, output)
+                self.seen += output + "\n"
                 self.log(output)
                 router = recognize(command, output) if self.driver is None or self.driver.id in ("cisco_ios", "juniper_junos") else None
                 if router: return self.open_router(router)
@@ -99,8 +108,12 @@ class Service:
 
     def read_connected(self, device):
         if isinstance(device, (Equipment, RouterSession)): return Connected(Links(None, None), {})
-        outputs, problem, lost, answers = {}, "", False, {"neighbor": [], "address": []}
+        outputs, problem, lost, answers, reasons = {}, "", False, {"neighbor": [], "address": []}, {}
         try:
+            if self.driver.reason_command and any(port.status == "err-disabled" for port in device.ports.values()):
+                self.log("[stage] Reading why ports were stopped…")
+                outputs[self.driver.reason_command] = self.execute(self.driver.reason_command, required=False)
+                reasons = port_errors.read(outputs[self.driver.reason_command])
             self.log("[stage] Reading neighbors…")
             for cmd in self.driver.neighbor_commands:
                 outputs[cmd] = self.execute(cmd, required=False); answers["neighbor"].append(outputs[cmd])
@@ -113,7 +126,7 @@ class Service:
             problem = str(error)
             lost = hasattr(self.transport, "alive") and not self.transport.alive()
         links = read_links(device, answers["neighbor"], answers["address"])
-        return Connected(links, outputs, problem, lost)
+        return Connected(links, outputs, problem, lost, reasons)
 
     def discover_all(self):
         """Full discovery including what is connected, for evidence captures."""
@@ -121,7 +134,7 @@ class Service:
         if isinstance(device, Equipment): return device
         found = self.read_connected(device)
         if found.lost: raise RuntimeError("The device stopped answering: " + found.problem)
-        attach(device, found.links); device.evidence |= found.outputs
+        found.add_to(device)
         return device
 
     def preview(self, changes):

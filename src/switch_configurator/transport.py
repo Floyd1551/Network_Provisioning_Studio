@@ -83,6 +83,7 @@ class SerialTransport:
         self.prompt_style = "hash"
         self.allow_paging = self.paged = False  # paged: this system has no way to turn paging off for one session
         self.console_required = self.no_reply = False
+        self.surveyable = False  # logged in, but at a prompt this app does not know
         self.stopped = threading.Event()
         self.lock = threading.Lock()
 
@@ -196,6 +197,7 @@ class SerialTransport:
                 if not output.strip():
                     self.no_reply = True
                     raise TimeoutError(f"{self.port} at {self.baud} baud: No console data. Check the cable, the device power and the baud rate.")
+                self.surveyable = bool(re.search(r"[>#$%\]]\s*$", output))
                 self._need_console("The device answered, but its prompt was not recognized. Continue in Raw console.")
             if state in READY:
                 self.hostname, self.prompt_style = host, state
@@ -225,7 +227,7 @@ class SerialTransport:
                                     "user": "The device is not in privileged mode. Enter enable in Raw console, then reconnect."}[state])
             if state == "user":
                 if sent == "secret": error = "The device rejected that enable password."
-                elif enabled: self._need_console("The device did not allow enable mode. Continue in Raw console.")
+                elif enabled: self.surveyable = True; self._need_console("The device did not allow enable mode. Continue in Raw console.")
                 enabled, sent = True, "enable"
                 send("enable"); continue
             # A repeated prompt after a password means the device refused it; never resend it.
@@ -411,6 +413,8 @@ class DemoTransport:
                 state = "disabled" if not c["enabled"] else ("err-disabled" if i == 14 else "notconnect" if i % 5 == 4 else "connected")
                 result.append(f"{name} {c['description'] or ' '} {state} {'trunk' if c['mode'] == 'trunk' else c['access_vlan']} a-full a-1000 10/100/1000BaseTX")
             return "\n".join(result)
+        if command == "show interfaces status err-disabled":
+            return "Port      Name               Status       Reason               Err-disabled Vlans\n" + "\n".join(f"{line.split()[0]}  Desk 15  err-disabled bpduguard" for line in self.command("show interfaces status").splitlines() if " err-disabled " in line)
         if command == "show power inline":
             return "\n".join(f"{name} {'off' if p.config['poe'] == 'never' else 'auto'} {'on' if i < 12 and p.config['poe'] != 'never' else 'off'} {6.4 if i < 12 and p.config['poe'] != 'never' else 0.0} Ieee PD" for i, (name, p) in enumerate(self.ports.items()))
         if command == "show cdp neighbors detail":

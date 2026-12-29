@@ -41,6 +41,8 @@ class AutoWindowTests(unittest.TestCase):
             return console
         for target, value in (("serial.tools.list_ports.comports", lambda: list(self.ports)), ("serial.Serial", open_port)):
             p = patch(target, side_effect=value); p.start(); self.addCleanup(p.stop)
+        self.bad = []
+        p = patch("switch_configurator.activity.bad_cables", side_effect=lambda: list(self.bad)); p.start(); self.addCleanup(p.stop)
         for name in ("critical", "warning", "information"):
             p = patch.object(QMessageBox, name); setattr(self, name, p.start()); self.addCleanup(p.stop)
         p = patch("switch_configurator.terminal.TerminalDialog"); self.terminal = p.start(); self.addCleanup(p.stop)

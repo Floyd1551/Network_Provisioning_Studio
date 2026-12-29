@@ -2,6 +2,7 @@
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QProgressBar
 from PySide6.QtCore import QThread, Signal
 from .autoconnect import describe
+from .cables import bad_cables
 
 
 class Activity(QWidget):
@@ -28,10 +29,12 @@ class Activity(QWidget):
 
 class PortScan(QThread):
     found = Signal(object)
+    unusable = Signal(object)  # cables Windows sees but cannot use
     failed = Signal(str)
     def run(self):
         try:
             from serial.tools.list_ports import comports
+            self.unusable.emit(bad_cables())
             self.found.emit([describe(p) for p in comports()])
         except Exception as error: self.failed.emit(str(error))
 

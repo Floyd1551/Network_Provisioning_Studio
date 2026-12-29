@@ -17,13 +17,13 @@ from .transport import DemoTransport, SerialTransport
 from .service import Service
 from .provisioning.console import RouterSession
 from .storage import Store
+from .survey import guess
 from .vendors.library import Equipment, read_only
 from .vendors import DRIVERS, EQUIPMENT, get_driver, load_libraries
 from . import __version__
 from .report import LOG, compose
 from .activity import Activity, PortScan, Task
 from .autoconnect import AutoConnect
-from .connected import attach
 from .login_ui import LoginBroker
 from .logins import LoginBook
 from .chrome import HistoryPage, Rail, StartPage, STATES, port_html, rows_html
@@ -203,7 +203,7 @@ class Window(QMainWindow):
         self.standing = ("", "")
         self.ready_text = ""
         self.device_read.connect(self.first_view)
-        self.last_activity = 0
+        self.last_activity, self.unusable = 0, []
         self.closing = False
         self.setWindowTitle(f"Network Provisioning Studio • {__version__}")
         self.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "app.ico")))
@@ -302,6 +302,7 @@ class Window(QMainWindow):
         self.workspaces = QStackedWidget(); self.workspaces.addWidget(workspace); self.workspaces.addWidget(self.equipment)
         self.start_page = StartPage(); self.workspaces.addWidget(self.start_page)
         self.start_page.choose.clicked.connect(lambda: self.show_manual(True))
+        self.start_page.manager.clicked.connect(lambda: os.startfile("devmgmt.msc"))
         self.start_page.saved.clicked.connect(lambda: self.tabs.setCurrentWidget(self.saved_devices))
         self.rail.add(self.workspaces, "Device", "device", "The connected device and its ports")
         console = QWidget()
@@ -389,6 +390,7 @@ class Window(QMainWindow):
         elif not self.auto_check.isChecked(): self.start_page.say("Connect to a device", "Automatic connection is off. Choose a port above, then Connect.")
         elif ready and all(port.device in self.auto.held for port in ready): self.start_page.say("Ready to connect", "The cable is still plugged in. Choose Connect above to open the device again.")
         elif ready: self.start_page.say("Looking for a device", "The cable is plugged in. If nothing answers, check that the device is on and the other end is in its console port.")
+        elif self.unusable: self.start_page.say(self.unusable[0].title, self.unusable[0].advice, driver=True)
         else: self.start_page.say("Plug in a console cable", "The speed, brand and model are found for you. Connecting only reads from the device.")
 
     def show_header(self, _=None):
@@ -404,10 +406,14 @@ class Window(QMainWindow):
     def poll_ports(self):
         if self.polling or self.closing: return
         scan = self.polling = PortScan()
-        scan.found.connect(self.ports_seen)
+        scan.unusable.connect(self.cables_seen); scan.found.connect(self.ports_seen)
         def finished(): self.polling = None; scan.deleteLater()
         scan.finished.connect(finished)
         scan.start()
+
+    def cables_seen(self, cables):
+        if cables == self.unusable or self.closing: return
+        self.unusable = cables; self.show_start()
 
     def ports_seen(self, ports):
         """React to plugged and unplugged cables. Changes seen mid-operation are handled once it ends."""
@@ -550,6 +556,14 @@ class Window(QMainWindow):
         self.connection_activity.text.setText(f"{port.device} will {'no longer' if ignoring else 'now'} be tried automatically.")
         self.update_controls()
 
+    def show_unknown(self, port, baud, message, looks_like):
+        if self.closing: return
+        if self.busy: QTimer.singleShot(50, lambda: self.show_unknown(port, baud, message, looks_like)); return
+        from .unknown_ui import UnknownDialog
+        self.broker.reset()
+        if UnknownDialog(message, looks_like, self.new_transport(port, baud), self).exec() == UnknownDialog.TERMINAL: self.show_terminal(port, baud, message)
+        else: self.connection_activity.end("This device is not supported yet. Raw console works with it.")
+
     def show_terminal(self, port, baud, notice):
         if self.closing: return
         if self.busy:
@@ -570,12 +584,12 @@ class Window(QMainWindow):
             self.fill_sources(ports)
             # While the poll timer runs it owns plug and unplug events.
             if not self.poll_timer.isActive(): self.auto.update(ports)
-            message = (f"Found {len(ports)} COM port(s). Select a port, then connect." if ports else "No COM ports detected. Check the console cable and USB serial driver in Windows Device Manager, then Rescan.")
+            message = self.unusable[0].title + "." if self.unusable and not ports else (f"Found {len(ports)} COM port(s). Select a port, then connect." if ports else "No COM ports detected. Check the console cable and USB serial driver in Windows Device Manager, then Rescan.")
             self.connection_activity.end(message)
         def failed(message):
             self.fill_sources([]); self.source.setItemText(0, "Port scan failed")
             self.connection_activity.end("Port scan failed: " + message + ". Check Windows Device Manager and retry Rescan.")
-        scan.found.connect(found); scan.failed.connect(failed)
+        scan.unusable.connect(self.cables_seen); scan.found.connect(found); scan.failed.connect(failed)
         scan.finished.connect(lambda: self.scan_button.setText("Rescan"))
         scan.finished.connect(lambda: self.worker_finished(scan))
         scan.start()
@@ -623,8 +637,7 @@ class Window(QMainWindow):
             if port: self.auto.hold(port)
             self.show_manual(True); self.show_start()
             return
-        attach(device, found.links)
-        device.evidence |= found.outputs
+        found.add_to(device)
         self.show_device(device)
         self.topology.see(device)
         note = " Neighbors and addresses are incomplete: " + found.problem if found.problem else ""
@@ -654,10 +667,11 @@ class Window(QMainWindow):
             return True
         unknown = transport.hostname and service.driver is None and not service.routed
         if transport.console_required or unknown:
-            if unknown: message = f"{transport.hostname} answered, but its system is not supported for visual editing yet. You can use it here as a live terminal."
+            if unknown: message = f"{transport.hostname} answered, but its system is not supported for visual editing yet."
             self.transcript.appendPlainText(message)
             self.connection_activity.end(message); self.status.setText(message)
-            QTimer.singleShot(0, lambda: self.show_terminal(attempt.port, transport.baud, message))
+            if unknown or transport.surveyable: QTimer.singleShot(0, lambda: self.show_unknown(attempt.port, transport.baud, message, guess(service.seen)))
+            else: QTimer.singleShot(0, lambda: self.show_terminal(attempt.port, transport.baud, message))
             return True
         if attempt.automatic:
             self.transcript.appendPlainText("ERROR: " + message)

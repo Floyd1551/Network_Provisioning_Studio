@@ -1,6 +1,6 @@
 """Platform driver contract and shared, conservative parsing utilities."""
 import re
-from .. import driver as ios
+from .. import driver as ios, port_errors
 from ..model import Device, Port, natural_key, safe_text, vlan_set
 
 CORE = frozenset({"description", "enabled", "mode", "access_vlan", "native_vlan", "allowed_vlans"})
@@ -68,6 +68,7 @@ class Driver:
     save_confirmed = r"(?!)"  # text that proves it was saved
     save_check = ""  # otherwise, read this and compare it with the running configuration
     save_same = ""  # or look for this in its answer
+    reason_command = ""  # says why the device stopped a port; asked only when it stopped one
     kind = "switch"
     prompt = ""  # libraries name the prompt style their family uses
     ssh = ""
@@ -151,6 +152,7 @@ class CiscoIOS(Driver):
     address_commands = ("show mac address-table", "show mac-address-table")
     capabilities = frozenset(Port("unused").config)
     interface_pattern = Device.__dataclass_fields__["interface_pattern"].default
+    reason_command = port_errors.COMMAND
     experimental = False
     save_command, save_confirmed = "write memory", r"\[OK\]"
 
