@@ -6,18 +6,18 @@ The wizard is available after connection in **Device** and **Routers**. It has t
 
 | Scenario | Staged changes | Availability |
 | --- | --- | --- |
-| Branch routing foundation | LAN IPv4 address and a route through an existing WAN; optional HTTPS/all-IPv4 rule and source NAT | All five provisioning drivers for routing; traffic/NAT options depend on driver |
-| Outbound network access | Explicit service allow rule from an addressed LAN toward an addressed WAN; optional source NAT and default route | IOS, FortiOS, Junos SRX, RouterOS, subject to their policy limits |
+| Branch routing foundation | LAN IPv4 address and a route through an existing WAN; optional HTTPS/all-IPv4 rule and source NAT | All provisioning drivers for routing; traffic/NAT options depend on driver |
+| Outbound network access | Explicit service allow rule from an addressed LAN toward an addressed WAN; optional source NAT and default route | IOS, ASA, FortiOS, Junos SRX, RouterOS, subject to their policy limits |
 | Application / service access | One explicit allow or deny rule for source/destination networks and a protocol/port | Drivers supporting traffic rules |
-| Add a routed LAN | IPv4 address on an existing standalone routed interface | All five provisioning drivers; RouterOS requires an unaddressed interface |
-| Reach another network | New static route through a directly connected next hop | All five provisioning drivers |
-| Source NAT / masquerade | A source-network masquerade rule on an addressed outgoing interface | RouterOS; FortiOS NAT is an option in branch/outbound policy scenarios |
+| Add a routed LAN | IPv4 address on an existing standalone routed interface | All provisioning drivers; RouterOS requires an unaddressed interface |
+| Reach another network | New static route through a directly connected next hop | All provisioning drivers |
+| Source NAT / masquerade | A source-network masquerade rule on an addressed outgoing interface | RouterOS and Cisco ASA; FortiOS NAT is an option in branch/outbound policy scenarios |
 
 The branch wizard defaults to **Routing only**. Its route destination defaults to `0.0.0.0/0`; it can be changed. Optional branch traffic rules target any IPv4 destination, independently of that route prefix, and the UI labels this explicitly. Source NAT is opt-in. Outbound access defaults to TCP/443; a single HTTPS rule does not provide DNS or all services required by an application. All-IP access must be explicitly selected.
 
 LAN and WAN must be distinct, discovered and editable interfaces. Traffic scenarios require discovered or already staged addresses on both interfaces. The source network is suggested from the selected LAN; branch source prefixes are derived from its new address. Existing draft interface addresses are considered. Next-hop, overlap, object-collision and platform validation are delegated to the same drivers used by manual forms.
 
-Starting identifiers are numeric for portability. A combined scenario uses N for a route, N+1 for its traffic rule, and N+2 for a separate RouterOS NAT entry. Existing object collisions are rejected; the wizard never overwrites an existing policy or silently picks a different order. Change the starting ID or resolve the conflicting entry when needed.
+Starting identifiers are numeric for portability. A combined scenario uses N for a route, N+1 for its traffic rule, and N+2 for a separate RouterOS or ASA NAT entry. Existing object collisions are rejected; the wizard never overwrites an existing policy or silently picks a different order. Change the starting ID or resolve the conflicting entry when needed.
 
 **Scope:** the branch scenario prepares one device's routing configuration. It does not deploy a complete multi-device branch, DHCP, DNS, VPN, dynamic routing, SSIDs or controller settings. Junos security rules still require an SRX and existing zones. IOS rules remain stateless ACLs with implicit deny, not a stateful firewall. Existing platform limitations in [ROUTER_FIREWALL.md](ROUTER_FIREWALL.md) apply.
 

@@ -202,9 +202,13 @@ If you undo a change that was already written to memory, choose **Write to memor
 | What you see | What to do |
 | --- | --- |
 | No COM ports detected | Unplug the cable and plug it in again. Look in Windows Device Manager under **Ports (COM & LPT)**. If the cable is not there, install its driver. |
+| Your cable needs a driver | Windows sees the cable but cannot use it. Choose **Open Device Manager**, right-click the item with the yellow mark and choose **Update driver**. If that finds nothing, install the driver from the address shown. |
 | No device answering | Check that the device is on and has finished starting, and that the cable is in the **Console** port. The app tries again every 15 seconds. |
 | The port is in use by another program | Close other terminal programs, such as PuTTY. |
 | The wrong device type, or a failed connection | Choose the port, speed and device type yourself, then **Connect**. Many devices use 9600. |
+| Device not supported yet | The app does not know this brand. **Open live terminal** lets you type commands yourself. To help add the brand, choose **Collect details**: the app asks read-only questions and shows you the answers. Check them for passwords, type the exact model at the top, save the file and share it with the developers. |
+| The switch has a web page but no Console port | It may have no command line at all. This app works only with devices that have one. |
+| A port is stopped by an error | Select the port. On Cisco switches, **Why** gives the reason and what to do. |
 | The login is refused | Check the username, the password and Caps Lock. The app cannot get past a password you do not know. The maker's manual explains how to recover or erase the device. |
 | The device wants a new password | Open **Raw console**, set the password there, then reconnect. |
 | A change failed | Part of it may have been applied. Choose **Refresh** and compare the settings with what you wanted. The backup is under **History**. |
