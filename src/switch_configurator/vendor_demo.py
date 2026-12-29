@@ -23,6 +23,16 @@ def demo_transport(driver_id):
     raise ValueError("There is no simulator for this library. Connect it to a real device.")
 
 
+# Port settings beyond the basics: what a command replaces in the port's own block.
+SLOTS = ("speed", "duplex", "poe disabled", "power-over-ethernet", "power inline supply", "spanning-tree port-type", "spanning-tree port type", "spanning-tree bpduguard", "spanning-tree bpdu-guard",
+         "spanning-tree common-config portfast", "switchport voice vlan")
+POWER = {"show poe": ("Port   Priority  Limit    Granted  State\n", "Et{n}    low       30.00W   0.00W    {state}", ("detecting", "disabled")),
+         "show power-over-ethernet brief": ("Port    PD  Type  Port Priority Detect  PoE\n        Cls       En                  Status\n", "1/1/{n}   0         {state}  low      off     Searching", ("Yes", "No")),
+         "show power inline configuration interface": ("Interface  PoE-Status  PoE-Prio  Power-Limit(w)  Time-Range\n", "Gi1/0/{n}    {state}      Low       Class4          No Limit", ("Enable", "Disable")),
+         "show inline-power configuration ports": ("Port   Config    Operator   Priority   Detection\n", "{n}      {state}   30000 mW   Low        802.3af-only", ("Enabled", "Disabled")),
+         "show poe interface | no-more": ("Interface    Admin       Oper    Max\n", " ge-0/0/{n}    {state}      ON     15.4W   Low", ("Enabled", "Disabled"))}
+
+
 SAVED = {"arista_eos": "Copy completed successfully.", "cisco_nxos": "[########################################] 100%\nCopy complete.", "aruba_cx": "Copying configuration: [Success]",
          "extreme_exos": "Saving configuration................................. done!\nConfiguration saved to primary.cfg successfully.",
          "hpe_comware": "Validating file. Please wait....\nSaved the current configuration to mainboard device successfully."}
@@ -51,6 +61,7 @@ class VendorDemoTransport:
         elif driver_id == "extreme_exos": self.vlans[1] = "Default"
         elif driver_id == "aruba_cx": self.vlans[1] = "DEFAULT_VLAN_1"
         self.enabled = {}
+        self.unpowered = False  # port 1 can supply power on every brand simulated here; port 2 cannot
         self.candidate = None
         self.sent = []
 
@@ -98,6 +109,9 @@ class VendorDemoTransport:
         if command == self.driver.vlan_command: return self.vlan_output()
         if command == self.driver.status_command: return self.status_output()
         if command in self.driver.neighbor_commands + self.driver.address_commands: return self.outputs.get(command, "% Invalid command (optional, simulated)")
+        if command in POWER and command in self.driver.optional:
+            head, row, states = POWER[command]
+            return head + row.format(n=0 if self.driver.id == "juniper_junos" else 1, state=states[self.unpowered])
         if command in self.driver.optional: return "% Invalid command (optional, simulated)"
         if command == "show interface switchport": return self.outputs[command]
         if self.driver.id == "juniper_junos": return self.junos_command(command)
@@ -128,7 +142,14 @@ class VendorDemoTransport:
             def replace(prefixes, value=None):
                 body[:] = [line for line in body if not any(line == prefix or line.startswith(prefix + " ") for prefix in prefixes)]
                 if value: body.append(value)
-            if command in ("shutdown", "no shutdown"):
+            bare = command.removeprefix("no ")
+            slot = next((s for s in SLOTS if bare == s or bare.startswith(s + " ")), None)
+            if slot and not (self.driver.id == "arista_eos" and slot == "spanning-tree bpduguard"):
+                if self.driver.id not in ("arista_eos", "aruba_cx", "tplink_jetstream", "cisco_nxos", "dell_os10"): return "% Invalid command"
+                if "poe" in slot or "power" in slot: self.unpowered = command in ("poe disabled", "no power-over-ethernet", "power inline supply disable")
+                shown = command if command == bare or slot == "power-over-ethernet" else None
+                replace((slot, "no " + slot), None if command in ("power-over-ethernet", "speed auto", "duplex auto", "spanning-tree port-type admin-network") else shown)
+            elif command in ("shutdown", "no shutdown"):
                 replace(("shutdown", "no shutdown"), command)
                 self.enabled[name] = command == "no shutdown"
             elif command.startswith("description ") or command == "no description": replace(("description",), None if command == "no description" else command)
@@ -174,6 +195,8 @@ class VendorDemoTransport:
                 self.enabled[name] = f"set interfaces {name} disable" not in self.running.splitlines()
             return "commit complete"
         if command == "exit": self.candidate = None; return ""
+        if command == "delete poe interface ge-0/0/0 disable": self.unpowered = False
+        if command == "set poe interface ge-0/0/0 disable": self.unpowered = True
         if self.candidate is None: return "error: no candidate session"
         lines = self.candidate.splitlines()
         if command.startswith("delete "):
@@ -183,7 +206,7 @@ class VendorDemoTransport:
             tokens = shlex.split(command)
             if "members" in tokens: prefix = command[:command.index("members") + len("members")]
             elif "description" in tokens: prefix = command[:command.index("description") + len("description")]
-            else: prefix = " ".join(tokens[:-1]) if tokens[-1] != "disable" else command
+            else: prefix = " ".join(tokens[:-1]) if tokens[-1] not in ("disable", "edge") and "poe" not in tokens and "bpdu-block" not in tokens else command
             lines = [line for line in lines if line != prefix and not line.startswith(prefix + " ")]
             lines.append(command)
         else: return "error: unsupported simulated command"
@@ -194,7 +217,12 @@ class VendorDemoTransport:
         tokens = shlex.split(command)
         if tokens[:2] == ["create", "vlan"]: return ""
         if len(tokens) == 5 and tokens[:2] == ["configure", "vlan"] and tokens[3] == "tag": self.vlans[int(tokens[4])] = tokens[2]
+        elif tokens[1:3] == ["inline-power", "ports"]: self.unpowered = tokens[0] == "disable"
         elif len(tokens) == 3 and tokens[1] == "ports" and tokens[0] in ("enable", "disable"): self.enabled[tokens[2]] = tokens[0] == "enable"
+        elif tokens[:2] == ["configure", "ports"] and tokens[3] == "auto":
+            kept = [line for line in self.running.splitlines() if not line.startswith(f"configure ports {tokens[2]} auto ")]
+            self.running = "\n".join(kept + ([command] if tokens[4] == "off" else []))
+            return ""
         elif tokens[:2] == ["unconfigure", "ports"] and tokens[-1] == "description-string":
             pattern = f"configure ports {tokens[2]} description-string "
             self.running = "\n".join(line for line in self.running.splitlines() if not line.startswith(pattern))

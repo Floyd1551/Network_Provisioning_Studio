@@ -58,6 +58,31 @@ untag = ["untagged {port}"]
 tag = ["tagged {port}"]
 tag_out = ["no tagged {port}"]
 
+[switch.power]
+command = "show power-over-ethernet brief"
+row = '^\s*(?P<port>(?:\d+/)?[A-Z]?\d+)\s*\|?\s+(?P<state>Yes|No)\b'
+on = 'Yes'
+
+[switch.settings.poe]
+write = { auto = ["power-over-ethernet"], never = ["no power-over-ethernet"] }
+
+[switch.settings.link]
+speeds = ["10", "100"]
+read = { fixed = 'speed-duplex (?P<speed>\d+)-(?P<duplex>full|half)' }
+write = { auto = ["speed-duplex auto"], fixed = ["speed-duplex {speed}-{duplex}"] }
+
+[switch.settings.bpduguard]
+where = "global"
+default = "disabled"
+read = { enabled = 'spanning-tree (?P<ports>\S+) (?:.* )?bpdu-protection(?: .*)?' }
+write = { enabled = ["spanning-tree {port} bpdu-protection"], disabled = ["no spanning-tree {port} bpdu-protection"] }
+
+[switch.settings.portfast]
+where = "global"
+default = "disabled"
+read = { enabled = 'spanning-tree (?P<ports>\S+) (?:.* )?admin-edge-port(?: .*)?' }
+write = { enabled = ["spanning-tree {port} admin-edge-port"], disabled = ["no spanning-tree {port} admin-edge-port"] }
+
 [switch.save]
 command = "write memory"  # answers nothing when it works
 check = "show config status"

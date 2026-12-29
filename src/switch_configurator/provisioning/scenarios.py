@@ -4,7 +4,7 @@ from copy import deepcopy
 from ipaddress import IPv4Interface
 from .model import Intent
 from .drivers import DRIVERS
-from ..model import ChangeSet, vlan_id, vlan_set, safe_text
+from ..model import ChangeSet, offered, vlan_id, vlan_set, safe_text
 from ..vendors import get_driver
 
 
@@ -66,7 +66,7 @@ def unavailable(scenario, snapshot):
 
 
 def unavailable_switch(scenario, device):
-    if scenario.id == "uplink" and not get_driver(device.driver_id).trunk_edits: return "Trunk ports can only be viewed on this platform for now."
+    if scenario.id == "uplink" and not device.trunk_edits: return "Trunk ports can only be viewed on this platform for now."
     return ""
 
 
@@ -181,9 +181,8 @@ def compile_switch(ident, values, device, existing=None):
             known = device.vlans | existing.vlans
             if (tagged | {native}) - known.keys(): raise ValueError("Create all native and allowed VLANs before staging the uplink.")
             patch.update(mode="trunk", native_vlan=native, allowed_vlans=allowed)
-            if "portfast" in device.capabilities: patch["portfast"] = "disabled"
-            if "bpduguard" in device.capabilities: patch["bpduguard"] = "disabled"
-            if device.driver_id in ("extreme_exos", "tplink_jetstream", "hp_procurve"):
+            for key in {"portfast", "bpduguard"} & device.capabilities: patch[key] = offered(device, key, "disabled")
+            if device.driver_id in ("extreme_exos", "tplink_jetstream", "hp_procurve", "ruckus_fastiron"):
                 notes.append("Allowed VLANs are tagged memberships on this platform; exclude the native VLAN.")
             notes.append("PortFast and BPDU Guard are disabled on platforms where this driver supports those fields.")
         else:

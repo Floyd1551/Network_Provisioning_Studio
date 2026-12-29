@@ -1,6 +1,7 @@
 import re
 import shlex
-from .base import Driver, VLAN_FIELDS, compact, quoted
+from .base import CORE, Driver, VLAN_FIELDS, compact, quoted
+from .settings import Settings
 from ..model import Port
 
 
@@ -30,10 +31,18 @@ class ExtremeEXOS(Driver):
     running_command = "show configuration"
     status_command = "show ports no-refresh"
     vlan_command = "show vlan"
-    optional = ("show switch",)
+    extras = Settings({
+        "poe": {"where": "global", "write": {"auto": ["enable inline-power ports {port}"], "never": ["disable inline-power ports {port}"]}},
+        "link": {"where": "global", "speeds": ["10", "100"], "read": {"fixed": r"configure ports (?P<ports>\S+)(?: medium copper)? auto off speed (?P<speed>\d+) duplex (?P<duplex>full|half)"},
+                 "write": {"auto": ["configure ports {port} auto on"], "fixed": ["configure ports {port} auto off speed {speed} duplex {duplex}"]}}},
+        {"command": "show inline-power configuration ports", "row": r"^\s*(?P<port>\d+(?::\d+)?)\s+(?P<state>Enabled|Disabled)\s", "on": "Enabled"})
+    capabilities = CORE | extras.keys
+    optional, live = ("show switch", "show inline-power configuration ports"), ("show inline-power configuration ports",)
     neighbor_commands = ("show lldp neighbors",)
     address_commands = ("show fdb",)
     interface_pattern = r"\d+(?::\d+)?"
+
+    def expand(self, text, known): return port_list(text, known)
 
     def parse(self, outputs):
         running = outputs[self.running_command]
@@ -116,6 +125,7 @@ class ExtremeEXOS(Driver):
                     if desired_members.get(number) != kind: result.append(f"configure vlan {quoted(vlans[number])} delete ports {name}")
                 for number, kind in desired_members.items():
                     if old.get(number) != kind: result.append(f"configure vlan {quoted(vlans[number])} add ports {name} {kind}")
+            result += self.extras.commands(name, p, patch, vlans)[1]
             if patch.get("enabled") is True: result.append("enable ports " + name)
         return result
 

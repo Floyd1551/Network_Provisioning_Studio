@@ -1,5 +1,5 @@
 # Ruckus, Brocade and Foundry switches running FastIron (ICX, FCX, FWS...).
-# Trunk ports are view-only: 08.0.80 replaced the dual-mode command, so the right commands depend on the version.
+# Trunk ports are view-only before 08.0.80, which replaced the dual-mode command.
 id = "ruckus_fastiron"
 label = "Ruckus / Brocade FastIron"
 kind = "switch"
@@ -62,6 +62,36 @@ member = ["vlan {id}"]
 leave_member = ["exit"]
 untag = ["untagged ethernet {port}"]
 untag_out = ["no untagged ethernet {port}"]
+
+[switch.power]
+command = "show inline power"
+row = '^\s*(?P<port>\d+(?:/\d+){0,2})\s+(?P<state>On|Off)\s+(?P<output>On|Off)\b'
+on = 'On'
+delivering = 'On'
+
+[switch.settings.poe]
+write = { auto = ["inline power"], never = ["no inline power"] }
+
+[switch.settings.link]
+speeds = ["10", "100"]
+read = { fixed = 'speed-duplex (?P<speed>\d+)-(?P<duplex>full|half)' }
+write = { auto = ["speed-duplex auto"], fixed = ["speed-duplex {speed}-{duplex}"] }
+
+[switch.settings.bpduguard]
+default = "disabled"
+read = { enabled = 'stp-bpdu-guard' }
+write = { enabled = ["stp-bpdu-guard"], disabled = ["no stp-bpdu-guard"] }
+
+[switch.settings.portfast]
+default = "disabled"
+read = { enabled = 'spanning-tree 802-1w admin-edge-port' }
+write = { enabled = ["spanning-tree 802-1w admin-edge-port"], disabled = ["no spanning-tree 802-1w admin-edge-port"] }
+
+# From here a port can be untagged in one VLAN and tagged in others. Before it, that took the dual-mode command.
+[[switch.versions]]
+from = "08.0.80"
+trunk_edits = true
+write = { tag = ["tagged ethernet {port}"], tag_out = ["no tagged ethernet {port}"] }
 
 [switch.save]
 command = "write memory"

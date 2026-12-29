@@ -7,20 +7,25 @@ Core editing means port description, administrative enable/disable, access/trunk
 | Manufacturer | Target OS / family | Editing scope | Important exclusions |
 | --- | --- | --- | --- |
 | Cisco | IOS / IOS-XE Catalyst | Core; voice VLAN; PoE auto/never; speed; duplex; PortFast; BPDU Guard | Other Cisco operating systems require separate drivers |
-| Arista Networks | EOS | Core; PortFast; BPDU Guard | Advanced MLAG, inherited configuration and other features are not modeled |
-| HPE Aruba Networking | AOS-CX | Core | Instant On is unsupported; ArubaOS-Switch/ProCurve and Comware have their own entries |
-| Juniper | Junos EX/QFX with ELS | Core; candidate validation and commit | Non-ELS `port-mode`, inherited groups/interface ranges, routed and aggregated ports are unsupported |
-| Extreme Networks | Switch Engine / ExtremeXOS | Core mapped to tagged/untagged VLAN membership | Fabric Engine/VOSS and other Extreme OS families are unsupported |
-| Dell | SmartFabric OS10, Full Switch mode | Core | SmartFabric mode, OS6, OS9 and SONiC are unsupported |
-| TP-Link | JetStream General-port CLI | Core mapped to PVID and tagged/untagged membership | Other firmware dialects, legacy access/trunk modes and unmanaged switches are unsupported |
-| HPE / H3C | Comware 5 and 7 (command library) | Core | Hybrid, routed and link-aggregation ports are read-only |
-| HP / Aruba | ProCurve and ArubaOS-Switch (command library) | Core | Link-group members are read-only |
-| Huawei | S-series on VRP 5 (command library) | Core | Hybrid, routed and Eth-Trunk ports are read-only; CloudEngine is not covered |
-| Ruckus / Brocade | FastIron (command library) | Core, access ports only | Trunk ports are read-only |
-| Cisco Small Business | 300, 350, 500, 550 and CBS (command library) | Core, access ports only | Trunk ports are read-only |
-| Cisco (additional) | Standalone NX-OS Nexus | Core | ACI mode is unsupported; device-specific reserved VLANs still apply |
+| Arista Networks | EOS | Core; PoE; PortFast; BPDU Guard | Advanced MLAG, inherited configuration and other features are not modeled |
+| HPE Aruba Networking | AOS-CX | Core; PoE; speed and duplex; PortFast; BPDU Guard | Instant On is unsupported; ArubaOS-Switch/ProCurve and Comware have their own entries |
+| Juniper | Junos EX/QFX with ELS | Core; PoE; speed; duplex; voice VLAN; BPDU Guard; PortFast where RSTP is configured; candidate validation and commit | Non-ELS `port-mode`, inherited groups/interface ranges, routed and aggregated ports are unsupported |
+| Extreme Networks | Switch Engine / ExtremeXOS | Core mapped to tagged/untagged VLAN membership; PoE; speed and duplex | Fabric Engine/VOSS and other Extreme OS families are unsupported |
+| Dell | SmartFabric OS10, Full Switch mode | Core; PortFast; BPDU Guard | SmartFabric mode, OS6, OS9 and SONiC are unsupported |
+| TP-Link | JetStream General-port CLI | Core mapped to PVID and tagged/untagged membership; PoE; speed; duplex; PortFast; BPDU Guard | Other firmware dialects, legacy access/trunk modes and unmanaged switches are unsupported |
+| HPE / H3C | Comware 5 and 7 (command library) | Core; PoE; speed; duplex; PortFast | Hybrid, routed and link-aggregation ports are read-only |
+| HP / Aruba | ProCurve and ArubaOS-Switch (command library) | Core; PoE; speed and duplex; PortFast; BPDU Guard | Link-group members are read-only |
+| Huawei | S-series on VRP 5 (command library) | Core; PoE; speed and duplex; PortFast | Hybrid, routed and Eth-Trunk ports are read-only; CloudEngine is not covered |
+| Ruckus / Brocade | FastIron (command library) | Core; PoE; speed and duplex; PortFast; BPDU Guard | Before 08.0.80, trunk ports are read-only |
+| Cisco Small Business | 300, 350, 500, 550 and CBS (command library) | Core; PoE; speed and duplex; PortFast; BPDU Guard | On firmware 1.x, allowed VLANs must leave out the native VLAN |
+| Cisco (additional) | Standalone NX-OS Nexus | Core; speed; duplex; voice VLAN; PortFast; BPDU Guard | ACI mode is unsupported; device-specific reserved VLANs still apply |
 
-Voice VLAN, PoE configuration, speed and duplex controls are disabled for the added platforms. STP controls are also disabled except on Arista EOS. A role profile loads only supported fields and identifies skipped fields.
+- PoE can be edited only on ports that the switch itself lists in its PoE table. If the table is missing or is not recognized, PoE is not offered.
+- PortFast and BPDU Guard are the app's names for each brand's own setting, such as edge port or BPDU protection. Where a brand only turns them on or off, "default" is not offered.
+- Where a brand sets speed and duplex with one command, choose automatic for both, or a fixed speed with full or half duplex. Fixed 1000 is offered only where the switch accepts it.
+- Voice VLAN is offered on Cisco IOS, NX-OS and Junos. Elsewhere, use trunk mode with the computer's VLAN as native and the phone's VLAN allowed.
+- A role profile loads the supported fields, uses the nearest value the switch accepts, and names the fields it skipped.
+- Port bundling (LACP) cannot be set up yet. Ports already in a bundle are read-only.
 
 ## Platform selection and discovery
 

@@ -219,7 +219,7 @@ def port_html(port, vlans, count, pending, connected):
     trunk = port.config["mode"] == "trunk"
     skip = {"access_vlan", "voice_vlan"} if trunk else {"native_vlan", "allowed_vlans"} if port.config["mode"] == "access" else set()
     if port.metadata.get("stopped"): now.insert(1, ("Why", explain(port.metadata["stopped"])))
-    config = [(LABELS.get(key, key), plain(key, value, vlans)) for key, value in port.config.items() if key not in skip]
+    config = [(LABELS.get(key, key), plain(key, value, vlans)) for key, value in port.config.items() if key not in skip and value is not None]
     head = lambda text: f"<p style='font-family:Bahnschrift; font-size:17px; margin:0 0 6px 0'>{escape(text)}</p>"
     waiting = "<br>" + head("Waiting to be applied") + rows_html((LABELS.get(k, k), plain(k, v, vlans)) for k, v in pending.items()) if pending else ""
     more = f"<p style='color:{MUTED}; margin:0 0 6px 0'>{count} ports selected. Showing the first.</p>" if count > 1 else ""

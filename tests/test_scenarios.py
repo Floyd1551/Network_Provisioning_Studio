@@ -49,11 +49,11 @@ class ScenarioTests(unittest.TestCase):
                     service = Service(demo, Store(directory), driver_id=platform)
                     device = service.connect()
                     name = list(device.ports)[1] if scenario.id == "uplink" else next(iter(device.ports))
-                    if not service.driver.trunk_edits and scenario.id == "uplink":
+                    if not device.trunk_edits and scenario.id == "uplink":
                         self.assertTrue(unavailable_switch(scenario, device))
                         with self.assertRaisesRegex(ValueError, "only be viewed"): compile_switch(scenario.id, dict(ports=[name]), device)
                         continue
-                    values = dict(ports=[name], vlan="40", vlan_name="NEW", description="Wizard port", enable=False, native="1", allowed="20")
+                    values = dict(ports=[name], vlan="40", vlan_name="NEW", description="Wizard port", enable=False, native="10" if platform == "ruckus_fastiron" else "1", allowed="20")
                     changes, commands, notes = compile_switch(scenario.id, values, device)
                     self.assertTrue(commands)
                     after, _, _ = service.apply(service.preview(changes))

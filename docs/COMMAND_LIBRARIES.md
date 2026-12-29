@@ -48,6 +48,30 @@ Some brands write `vlan 10` and then `untagged 1-12`, instead of naming the VLAN
 | `neighbor_table = "ruled"` | The neighbor table has a line of dashes marking its columns. |
 | `leave_access`, `leave_trunk` | Commands to send before a port changes mode. |
 
+**Power, speed, edge ports and voice**
+
+Each `[switch.settings.NAME]` section adds one setting: `poe`, `speed`, `duplex`, `link`, `portfast`, `bpduguard` or `voice_vlan`. `link` is for brands that set speed and duplex together.
+
+| Entry | Meaning |
+| --- | --- |
+| `write` | The commands for each value. Only the values listed here are offered. |
+| `read` | The pattern that shows each value in the configuration. |
+| `default` | The value when no pattern matches. |
+| `where = "global"` | The commands are outside the port's section. They use `{port}`, and the pattern names its ports in a group called `ports`. |
+| `speeds` | For `link`, the fixed speeds it accepts. |
+
+`poe` also needs `[switch.power]`: the `command` that shows the power table, a `row` pattern with `port` and `state`, and `on`, the state that means power is allowed. Ports missing from that table cannot have PoE changed.
+
+**Different software versions**
+
+`[[switch.versions]]` changes any of the entries above from a given software version. The newest one the device has reached is used. See `cisco_smb.toml`.
+
+| Entry | Meaning |
+| --- | --- |
+| `from` | The first software version it applies to, such as `"08.0.80"`. |
+| `allow_add`, `allow_remove` | Under `write`: change a trunk's VLANs one by one instead of replacing the list. |
+| `tagged_only = true` | Allowed VLANs must leave out the native VLAN. |
+
 **Writing to memory**
 
 A `[switch.save]` section adds **Write to memory**. Give it `confirmed`, `check` or both, so that the app can prove the save worked.
@@ -67,8 +91,8 @@ A `[switch.save]` section adds **Write to memory**. Give it `confirmed`, `check`
 | HPE / H3C Comware 5 and 7 | Yes | Yes |
 | HP ProCurve / ArubaOS-Switch | Yes | Yes |
 | Huawei S-series, VRP 5 | Yes | Yes |
-| Ruckus / Brocade FastIron | Yes | View only: commands changed in 08.0.80 |
-| Cisco Small Business (300, 350, 500, 550, CBS) | Yes | View only: defaults and commands differ by model |
+| Ruckus / Brocade FastIron | Yes | From 08.0.80. Older versions are view only |
+| Cisco Small Business (300, 350, 500, 550, CBS) | Yes | Yes. Firmware 1.x and 2.x follow different rules |
 
 **Current equipment libraries**
 

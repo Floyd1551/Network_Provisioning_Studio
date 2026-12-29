@@ -3,6 +3,12 @@ import re
 from .base import Driver, CORE, VLAN_FIELDS, blocks, standard_vlans, compact, quoted
 from ..driver import parse_port, field_command
 from ..model import Port, vlan_set
+from .settings import Settings
+
+
+def toggle(command, on="", off="", **more):
+    """A setting that is on when one line is present."""
+    return {"default": "disabled", "read": {"enabled": on or re.escape(command)}, "write": {"enabled": [command], "disabled": [off or "no " + command]}} | more
 
 
 def hostname(text):
@@ -18,11 +24,15 @@ class EOS(Driver):
     fingerprint = r"\bArista\b"
     status_command = "show interfaces status"
     vlan_command = "show vlan"
-    optional = ("show inventory",)
     neighbor_commands = ("show lldp neighbors detail",)
     address_commands = ("show mac address-table",)
     interface_pattern = r"Ethernet\d+(?:/\d+){0,2}"
-    capabilities = CORE | {"portfast", "bpduguard"}
+    extras = Settings({"poe": {"read": {"never": "poe disabled"}, "write": {"auto": ["no poe disabled"], "never": ["poe disabled"]}}},
+                      {"command": "show poe", "row": r"^\s*(?P<port>Et\S*\d)\s"})
+    capabilities = CORE | {"portfast", "bpduguard"} | extras.keys
+    optional, live = ("show inventory", "show poe"), ("show poe",)
+
+    def full_name(self, name): return self.canonical(name)
 
     def canonical(self, name): return re.sub(r"^(?:Et|Eth)(?=\d)", "Ethernet", name)
 
@@ -50,7 +60,7 @@ class EOS(Driver):
             p.status = {"errdisabled": "err-disabled"}.get(m[3].lower(), m[3].lower())
             p.speed = m[6]
             if m[4] == "routed": p.manageable = False
-        return self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]))
+        return self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]), lines={self.canonical(name): body for name, body in blocks(running).items()})
 
     def commands(self, changes, device):
         self.validate(changes, device)
@@ -59,10 +69,12 @@ class EOS(Driver):
         for name, patch in changes.ports.items():
             result.append("interface " + name)
             if patch.get("enabled") is False: result.append("shutdown")
-            if patch.get("portfast") == "disabled": result.append("spanning-tree portfast normal")
+            own = patch.keys() - self.extras.keys
+            if "portfast" in own and patch["portfast"] == "disabled": result.append("spanning-tree portfast normal")
             for key in ("description", "mode", "access_vlan", "native_vlan", "allowed_vlans", "bpduguard"):
-                if key in patch: result.append(field_command(key, patch[key]))
-            if "portfast" in patch and patch["portfast"] != "disabled": result.append(field_command("portfast", patch["portfast"]))
+                if key in own: result.append(field_command(key, patch[key]))
+            result += self.extras.commands(name, device.ports[name], patch, device.vlans | changes.vlans)[0]
+            if "portfast" in own and patch["portfast"] != "disabled": result.append(field_command("portfast", patch["portfast"]))
             if patch.get("enabled") is True: result.append("no shutdown")
             result.append("exit")
         return result + ["end"]
@@ -74,7 +86,15 @@ class NXOS(EOS):
     label = "Cisco NX-OS (standalone)"
     fingerprint = r"Cisco.*(?:NX-OS|Nexus Operating System)"
     interface_pattern = r"Ethernet\d+/\d+(?:/\d+)?"
-    capabilities = CORE
+    extras = Settings({
+        "speed": {"default": "auto", "read": {v: "speed " + v for v in ("auto", "100", "1000")}, "write": {v: ["speed " + v] for v in ("auto", "100", "1000")}},
+        "duplex": {"default": "auto", "read": {v: "duplex " + v for v in ("auto", "full", "half")}, "write": {v: ["duplex " + v] for v in ("auto", "full", "half")}},
+        "bpduguard": {"default": "default", "read": {"enabled": "spanning-tree bpduguard enable", "disabled": "spanning-tree bpduguard disable"},
+                      "write": {"default": ["no spanning-tree bpduguard"], "enabled": ["spanning-tree bpduguard enable"], "disabled": ["spanning-tree bpduguard disable"]}},
+        "portfast": toggle("spanning-tree port type edge", "spanning-tree port type edge(?: trunk)?", "no spanning-tree port type"),
+        "voice_vlan": {"read": {"set": r"switchport voice vlan (?P<value>\d+)"}, "write": {"set": ["switchport voice vlan {value}"], "none": ["no switchport voice vlan"]}}})
+    capabilities = CORE | extras.keys
+    optional, live = ("show inventory",), ()
     vlan_command = "show vlan brief"
     neighbor_commands = ("show cdp neighbors detail", "show lldp neighbors detail")
 
@@ -87,7 +107,14 @@ class ArubaCX(Driver):
     setup = ("no page",)
     status_command = "show interface brief"
     vlan_command = "show vlan"
-    optional = ("show system",)
+    extras = Settings({
+        "poe": {"write": {"auto": ["power-over-ethernet"], "never": ["no power-over-ethernet"]}},
+        "link": {"speeds": ["10", "100"], "read": {"fixed": r"speed (?P<speed>\d+)-(?P<duplex>full|half)"}, "write": {"auto": ["speed auto"], "fixed": ["speed {speed}-{duplex}"]}},
+        "bpduguard": toggle("spanning-tree bpdu-guard"),
+        "portfast": toggle("spanning-tree port-type admin-edge", off="spanning-tree port-type admin-network")},
+        {"command": "show power-over-ethernet brief", "row": r"^\s*(?P<port>\d+/\d+/\d+)\s.*?\s(?P<state>Yes|No)\s", "on": "Yes"})
+    capabilities = CORE | extras.keys
+    optional, live = ("show system", "show power-over-ethernet brief"), ("show power-over-ethernet brief",)
     neighbor_commands = ("show lldp neighbor-info",)
     address_commands = ("show mac-address-table",)
     interface_pattern = r"\d+/\d+/\d+(?::\d+)?"
@@ -122,7 +149,7 @@ class ArubaCX(Driver):
             speed = re.search(r"(?:^|\s)(\d+)(?:\s|$)", m[6])
             p.speed = speed[1] if speed else "unknown"
             if m[3] == "routed": p.manageable = False
-        return self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]))
+        return self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]), lines=blocks(running))
 
     def commands(self, changes, device):
         self.validate(changes, device)
@@ -146,6 +173,7 @@ class ArubaCX(Driver):
                     elif desired["allowed_vlans"] != "all":
                         result.append("no vlan trunk allowed " + compact(vlan_set("all") - tagged))
                     result.append("vlan trunk allowed " + desired["allowed_vlans"])
+            result += self.extras.commands(name, device.ports[name], patch, device.vlans | changes.vlans)[0]
             if patch.get("enabled") is True: result.append("no shutdown")
             result.append("exit")
         return result + ["end"]
@@ -163,6 +191,8 @@ class DellOS10(Driver):
     neighbor_commands = ("show lldp neighbors",)
     address_commands = ("show mac address-table",)
     interface_pattern = r"ethernet\d+/\d+/\d+(?::\d+)?"
+    extras = Settings({"bpduguard": toggle("spanning-tree bpduguard enable", off="spanning-tree bpduguard disable"), "portfast": toggle("spanning-tree port type edge")})
+    capabilities = CORE | extras.keys
 
     def parse(self, outputs):
         running = outputs[self.running_command]
@@ -194,7 +224,7 @@ class DellOS10(Driver):
             p.speed = m[4]
         if re.search(r"(?m)^smartfabric\b|^switch-operating-mode smartfabric", running):
             raise ValueError("OS10 SmartFabric-managed mode is not supported; use Full Switch mode.")
-        return self.finish_device(outputs, ports, vlans, hostname(running), *self.identity(outputs[self.version_command]))
+        return self.finish_device(outputs, ports, vlans, hostname(running), *self.identity(outputs[self.version_command]), lines={name.replace(" ", "").lower(): body for name, body in blocks(running).items()})
 
     def commands(self, changes, device):
         self.validate(changes, device)
@@ -215,6 +245,7 @@ class DellOS10(Driver):
                 if remove: result.append("no switchport trunk allowed vlan " + compact(remove))
                 result += ["switchport mode " + desired["mode"], f"switchport access vlan {native}"]
                 if add: result.append("switchport trunk allowed vlan " + compact(add))
+            result += self.extras.commands(name, port, patch, device.vlans | changes.vlans)[0]
             if patch.get("enabled") is True: result.append("no shutdown")
             result.append("exit")
         return result + ["end"]
@@ -231,9 +262,20 @@ class JetStream(Driver):
     neighbor_commands = ("show lldp neighbor-information interface",)
     address_commands = ("show mac address-table", "show mac address-table all")
     interface_pattern = r"(?:gigabitEthernet|ten-gigabitEthernet|fastEthernet) \d+/\d+/\d+"
+    extras = Settings({
+        "poe": {"write": {"auto": ["power inline supply enable"], "never": ["power inline supply disable"]}},
+        "speed": {"default": "auto", "read": {v: "speed " + v for v in ("auto", "10", "100", "1000")}, "write": {v: ["speed " + v] for v in ("auto", "10", "100", "1000")}},
+        "duplex": {"default": "auto", "read": {v: "duplex " + v for v in ("auto", "full", "half")}, "write": {v: ["duplex " + v] for v in ("auto", "full", "half")}},
+        "bpduguard": toggle("spanning-tree bpduguard"),
+        "portfast": toggle("spanning-tree common-config portfast enable", r"spanning-tree common-config(?: .*)? portfast enable(?: .*)?", "spanning-tree common-config portfast disable")},
+        {"command": "show power inline configuration interface", "row": r"^\s*(?P<port>(?:Gi|Te|Fa)\S*\d)\s+(?P<state>Enabled?|Disabled?)\b", "on": "Enabled?"})
+    capabilities = CORE | extras.keys
+    optional = live = ("show power inline configuration interface",)
 
     @property
     def required(self): return super().required + ("show interface switchport",)
+
+    def full_name(self, name): return self.canonical(name)
 
     def canonical(self, name):
         for prefix, full in (("Gi", "gigabitEthernet"), ("Te", "ten-gigabitEthernet"), ("Fa", "fastEthernet")):
@@ -278,7 +320,7 @@ class JetStream(Driver):
             p.speed = m[3]
         for name, port in ports.items():
             if name not in general: port.manageable = False
-        return self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]))
+        return self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]), lines=blocks(running))
 
     def commands(self, changes, device):
         self.validate(changes, device)
@@ -300,6 +342,7 @@ class JetStream(Driver):
                 result += [f"switchport general allowed vlan {native} untagged", f"switchport pvid {native}"]
                 if remove: result.append("no switchport general allowed vlan " + compact(remove))
                 if tagged: result.append("switchport general allowed vlan " + compact(tagged) + " tagged")
+            result += self.extras.commands(name, p, patch, device.vlans | changes.vlans)[0]
             if patch.get("enabled") is True: result.append("no shutdown")
             result.append("exit")
         return result + ["end"]

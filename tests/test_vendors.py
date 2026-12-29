@@ -86,7 +86,7 @@ class VendorTests(unittest.TestCase):
             device = driver.parse(SAMPLES[ident])
             name = next(iter(device.ports))
             with self.subTest(platform=ident):
-                for patch in ({"voice_vlan": 20}, {"description": 'a"; delete'}, {"description": "a\nreload"}):
+                for patch in ({"voice_vlan": 99}, {"description": 'a"; delete'}, {"description": "a\nreload"}):
                     with self.assertRaises(ValueError): driver.commands(ChangeSet({name: patch}), device)
                 with self.assertRaises(ValueError): driver.commands(ChangeSet({name + "; reload": {"enabled": False}}), device)
 

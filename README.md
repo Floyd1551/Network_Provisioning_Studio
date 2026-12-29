@@ -78,7 +78,7 @@ Each brand's own commands can be described in a [command library](docs/COMMAND_L
 - What is connected to each port: CDP/LLDP neighbors and learned MAC addresses, including those on port-channels. Formats other than Cisco IOS are unconfirmed on hardware.
 - Two-row front panel per stack member with uplinks apart (positions inferred from interface names), VLAN/state grouping, search by neighbor or MAC address, inspector, multi-selection, right-click editing and pending-change markers.
 - Every platform: description, administrative state, access/trunk intent, access/native/allowed VLANs and VLAN creation, subject to the platform restrictions below.
-- Cisco IOS/IOS-XE also retains voice VLAN, PoE auto/never, speed, duplex, PortFast and BPDU Guard. Arista EOS also supports PortFast and BPDU Guard. Unsupported fields are disabled; loading a profile reports skipped fields.
+- Most platforms also support PoE, speed, duplex, PortFast (edge port) and BPDU Guard; some support voice VLAN. See [the table by brand](docs/SUPPORTED_PLATFORMS.md). Unsupported fields are disabled; loading a profile reports skipped fields.
 - VLAN renaming where supported (excluded on Junos and EXOS); built-in role profiles and custom SQLite profiles.
 - CLI preview/copy, modeled field diff, current snapshot, before/after backups, command journal, verification and local history.
 - Managed read-only command panel plus an exclusive raw serial terminal for login and manual work.

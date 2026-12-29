@@ -22,6 +22,8 @@ def risks(device, changes, own_macs=(), over_network=False):
     own, found = {plain_mac(mac) for mac in own_macs}, []
     for name, patch in changes.ports.items():
         port = device.ports.get(name)
+        if port is not None and patch.get("poe") == "never" and port.poe == "on":
+            found.append(f"{name} is powering the device plugged into it. Without power, that device will switch off.")
         if port is None or not set(patch) - HARMLESS: continue
         effect = "This turns the port off." if patch.get("enabled") is False else "This can interrupt it."
         if own & {plain_mac(a.mac) for a in port.addresses or ()}:

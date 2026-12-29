@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QTextBrowser, QStackedWidget,
     QListWidget, QListWidgetItem, QAbstractItemView, QDialog, QDialogButtonBox,
     QFormLayout, QCheckBox, QMessageBox, QInputDialog, QScrollArea)
-from .model import ChangeSet, PROFILES, natural_key
+from .model import ChangeSet, PROFILES, natural_key, offered
 from .transport import DemoTransport, SerialTransport
 from .service import Service
 from .provisioning.console import RouterSession
@@ -62,7 +62,7 @@ class PortEditor(QDialog):
         self.setWindowTitle("Configure selected ports")
         fit(self, 580, 700)
         self.store = store
-        self.capabilities = device.capabilities
+        self.device, self.capabilities = device, device.capabilities
         layout = QVBoxLayout(self)
         title = QLabel(f"Configure {len(names)} port{'s' if len(names) != 1 else ''}")
         title.setObjectName("brand")
@@ -91,6 +91,7 @@ class PortEditor(QDialog):
             "duplex": ["auto", "full", "half"], "portfast": ["default", "enabled", "disabled"],
             "bpduguard": ["default", "enabled", "disabled"],
         }
+        choices |= {key: list(values) for key, values in device.choices.items()}
         labels = {"description": "Description", "enabled": "Administrative state", "mode": "Switchport mode",
                   "access_vlan": "Access VLAN", "voice_vlan": "Voice VLAN (0 = remove)", "native_vlan": "Native VLAN",
                   "allowed_vlans": "Allowed VLANs", "poe": "PoE", "speed": "Speed (Mbps)", "duplex": "Duplex",
@@ -100,6 +101,7 @@ class PortEditor(QDialog):
             check = QCheckBox(label)
             editor = QComboBox() if key in choices else QLineEdit()
             if key in choices: editor.addItems(choices[key])
+            if key in device.choices and first[key] and first[key] not in choices[key]: editor.addItem(first[key])  # set by hand on the switch; shown as it is
             self.fields[key] = (check, editor)
             self.set_value(key, first[key])
             values = {str(device.ports[name].config[key]) for name in names}
@@ -111,7 +113,8 @@ class PortEditor(QDialog):
             if key not in device.capabilities:
                 check.setEnabled(False)
                 check.setText(label + " (unavailable)")
-                check.setToolTip("Not implemented for this platform; no substitute command will be sent.")
+                check.setToolTip("Not implemented for this platform; no substitute command will be sent."
+                                 + (" For a phone with a computer behind it, use trunk mode: the computer's VLAN as native, and the phone's VLAN allowed." if key == "voice_vlan" else ""))
             form.addRow(check, editor)
         scroll.setWidget(panel)
         layout.addWidget(scroll)
@@ -151,10 +154,12 @@ class PortEditor(QDialog):
     def load_profile(self):
         patch = self.profiles.get(self.profile.currentText())
         if not patch: return
+        usable = {key: offered(self.device, key, value) for key, value in patch.items() if key in self.capabilities}
+        usable = {key: value for key, value in usable.items() if value is not None}
         for key, (check, editor) in self.fields.items():
-            check.setChecked(key in patch and key in self.capabilities)
-            if key in patch and key in self.capabilities: self.set_value(key, patch[key])
-        skipped = sorted(set(patch) - self.capabilities)
+            check.setChecked(key in usable)
+            if key in usable: self.set_value(key, usable[key])
+        skipped = sorted(set(patch) - set(usable))
         self.error.setText("Profile fields unavailable on this platform: " + ", ".join(skipped) if skipped else "")
 
     def save_profile(self):

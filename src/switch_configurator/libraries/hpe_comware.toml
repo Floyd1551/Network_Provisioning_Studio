@@ -65,6 +65,33 @@ native_vlan = ["port trunk pvid vlan {value}"]
 clear_allowed = ["undo port trunk permit vlan all"]
 allowed_vlans = ["port trunk permit vlan {value}"]
 
+[switch.power]
+command = "display poe interface"
+row = '^\s*(?P<port>[A-Za-z-]+\d+(?:/\d+)+)\s+(?P<state>\w+)\s'
+on = '(?i)enabled?'
+
+[switch.settings.poe]
+write = { auto = ["poe enable"], never = ["undo poe enable"] }
+
+[switch.settings.speed]
+default = "auto"
+read = { 10 = 'speed 10', 100 = 'speed 100', 1000 = 'speed 1000' }
+write = { auto = ["speed auto"], 10 = ["speed 10"], 100 = ["speed 100"], 1000 = ["speed 1000"] }
+
+[switch.settings.duplex]
+default = "auto"
+read = { full = 'duplex full', half = 'duplex half' }
+write = { auto = ["duplex auto"], full = ["duplex full"], half = ["duplex half"] }
+
+[switch.settings.portfast]
+default = "disabled"
+read = { enabled = 'stp edged-port(?: enable)?' }
+write = { enabled = ["stp edged-port enable"], disabled = ["undo stp edged-port"] }
+
+[[switch.versions]]
+from = "7"
+settings = { portfast = { write = { enabled = ["stp edged-port"] } } }
+
 [switch.save]
 command = "save force"  # force means it asks no question
 confirmed = '(?i)saved? .*successfully|configuration is saved'

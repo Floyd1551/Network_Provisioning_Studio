@@ -1,6 +1,7 @@
 import re
 import shlex
-from .base import Driver, VLAN_FIELDS, compact, quoted
+from .base import CORE, Driver, VLAN_FIELDS, compact, quoted
+from .settings import Settings
 from ..model import Port, vlan_set
 
 
@@ -12,7 +13,23 @@ class JunosELS(Driver):
     running_command = "show configuration | display set | no-more"
     status_command = "show interfaces terse | no-more"
     vlan_command = "show vlans | no-more"
-    optional = ("show chassis hardware | no-more",)
+    SPEEDS = {"10": "10m", "100": "100m", "1000": "1g"}
+    extras = Settings({
+        "poe": {"where": "global", "read": {"auto": r"set poe interface (?P<ports>\S+)(?: .*)?", "never": r"set poe interface (?P<ports>\S+) disable"},
+                "write": {"auto": ["set poe interface {port}", "delete poe interface {port} disable"], "never": ["set poe interface {port} disable"]}},
+        "speed": {"where": "global", "default": "auto", "read": {n: rf"set interfaces (?P<ports>\S+) (?:ether-options )?speed {word}" for n, word in SPEEDS.items()},
+                  "write": {"auto": ["delete interfaces {port} ether-options speed"]} | {n: ["set interfaces {port} ether-options speed " + word] for n, word in SPEEDS.items()}},
+        "duplex": {"where": "global", "default": "auto", "read": {v: rf"set interfaces (?P<ports>\S+) (?:ether-options )?link-mode {v}-duplex" for v in ("full", "half")},
+                   "write": {"auto": ["delete interfaces {port} ether-options link-mode"]} | {v: [f"set interfaces {{port}} ether-options link-mode {v}-duplex"] for v in ("full", "half")}},
+        "bpduguard": {"where": "global", "default": "disabled", "read": {"enabled": r"set protocols layer2-control bpdu-block interface (?P<ports>\S+?)(?:\.0)?"},
+                      "write": {"enabled": ["set protocols layer2-control bpdu-block interface {port}"], "disabled": ["delete protocols layer2-control bpdu-block interface {port}"]}},
+        "portfast": {"where": "global", "default": "disabled", "read": {"enabled": r"set protocols rstp interface (?P<ports>\S+?)(?:\.0)? edge"},
+                     "write": {"enabled": ["set protocols rstp interface {port} edge"], "disabled": ["delete protocols rstp interface {port} edge"]}},
+        "voice_vlan": {"where": "global", "read": {"set": r"set switch-options voip interface (?P<ports>\S+)\.0 vlan (?P<value>\S+)"},
+                       "write": {"set": ["set switch-options voip interface {port}.0 vlan {vlan}"], "none": ["delete switch-options voip interface {port}.0"]}}},
+        {"command": "show poe interface | no-more", "row": r"^\s*(?P<port>(?:ge|mge|xe)-\d+/\d+/\d+)\s+(?P<state>Enabled|Disabled)\b", "on": "Enabled"})
+    capabilities = CORE | extras.keys
+    optional, live = ("show chassis hardware | no-more", "show poe interface | no-more"), ("show poe interface | no-more",)
     neighbor_commands = ("show lldp neighbors | no-more",)
     address_commands = ("show ethernet-switching table | no-more",)
     interface_pattern = r"(?:ge|xe|et)-\d+/\d+/\d+(?::\d+)?"
@@ -21,6 +38,8 @@ class JunosELS(Driver):
     def __init__(self):
         self.locked = False
         self.owned_candidate = False
+
+    def expand(self, text, known): return list(known) if text == "all" else [text]
 
     def parse(self, outputs):
         running = outputs[self.running_command]
@@ -78,7 +97,13 @@ class JunosELS(Driver):
                 if len(members) == 1: p.config["access_vlan"] = next(iter(members))
                 else: p.manageable = False
             else: p.config["allowed_vlans"] = "all" if "all" in p.metadata["members"] else compact(members)
-        return self.finish_device(outputs, ports, vlans, host[1], model, version)
+        device = self.finish_device(outputs, ports, vlans, host[1], model, version)
+        # Without RSTP an edge port would switch spanning tree on; a rule for all ports cannot be undone for one.
+        withheld = {key for key, fits in (("portfast", re.search(r"(?m)^set protocols rstp\b", running) and not re.search(r"(?m)^set protocols rstp interface all edge", running)),
+                                          ("bpduguard", not re.search(r"(?m)^set protocols layer2-control bpdu-block interface all\b", running))) if not fits}
+        device.capabilities -= withheld
+        for port in device.ports.values(): port.config.update(dict.fromkeys(withheld))
+        return device
 
     def commands(self, changes, device):
         self.validate(changes, device)
@@ -113,6 +138,7 @@ class JunosELS(Driver):
                 if desired["mode"] == "access" and port.config["native_vlan"] is not None: result.append(f"delete {base} native-vlan-id")
                 elif desired["mode"] == "trunk" and desired["native_vlan"] is not None:
                     result.append(f"set {base} native-vlan-id {desired['native_vlan']}")
+            result += self.extras.commands(name, port, patch, device.vlans | changes.vlans)[1]
         return result + ["commit check", "commit", "exit"]
 
     def deploy(self, service, preview):

@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from switch_configurator.connected import attach
 from switch_configurator.console_probe import clean, detect_baud
-from switch_configurator.library_demo import DEMOS
+from switch_configurator.library_demo import DEMOS, FastIronDemo, SmallBusinessDemo
 from switch_configurator.model import ChangeSet
 from switch_configurator.service import Service
 from switch_configurator.storage import Store
@@ -100,8 +100,10 @@ class OlderSwitchTests(unittest.TestCase):
         self.assertEqual((after.ports[a].config["allowed_vlans"], after.ports[b].config["mode"], after.ports[b].config["access_vlan"]), ("10,20", "access", 20))
 
     def test_trunks_are_view_only_where_commands_depend_on_the_version(self):
-        for ident in ("ruckus_fastiron", "cisco_smb"):
-            service, device = self.connect(ident)
+        for ident, demo, release in (("ruckus_fastiron", FastIronDemo, "08.0.30uT313"), ("cisco_smb", SmallBusinessDemo, "0.9")):
+            old = type("Old", (demo,), {"release": release})()
+            service = Service(old, self.store); device = service.connect()
+            self.assertFalse(device.trunk_edits)
             self.assertFalse(device.ports[UPLINK[ident]].manageable)
             with self.assertRaisesRegex(ValueError, "cannot be edited yet"): service.preview(ChangeSet({FIRST[ident]: {"mode": "trunk", "native_vlan": 1, "allowed_vlans": "10"}}))
 

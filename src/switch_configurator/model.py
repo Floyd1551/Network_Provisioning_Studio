@@ -100,6 +100,8 @@ class Device:
     persistence: str = "Changes take effect now. A reboot undoes them until they are written to memory."
     aliases: dict = field(default_factory=dict)  # short port-type names used in tables, in lower case
     links: dict = field(default_factory=dict)  # how to read this family's neighbor and address tables
+    choices: dict = field(default_factory=dict)  # values this family accepts, where they differ from the usual ones
+    trunk_edits: bool = True  # whether trunk commands are known for this software version
     settled: bool = False  # read back after a change, with everything else kept from the reading before it
 
 
@@ -148,10 +150,16 @@ class ChangeSet:
                                "portfast": ("default", "enabled", "disabled"),
                                "bpduguard": ("default", "enabled", "disabled")}
                     if key == "mode" and device.driver_id == "cisco_ios": options["mode"] += ("dynamic auto", "dynamic desirable")  # only undo asks for these
-                    if value not in options[key]: raise ValueError(f"Invalid {key}.")
+                    if value not in device.choices.get(key, options[key]): raise ValueError(f"{name}: {key} cannot be {value} on this switch.")
             desired = device.ports[name].config | patch
             if desired["mode"] == "trunk" and desired["portfast"] == "enabled":
                 raise ValueError(f"{name}: disable PortFast before configuring a switch trunk.")
+
+
+def offered(device, key, value):
+    """The nearest value this switch accepts, or None. Some can only return a setting to its default, which is off."""
+    values = device.choices.get(key, (value,))
+    return value if value in values else "default" if value == "disabled" and "default" in values else None
 
 
 PROFILES = {

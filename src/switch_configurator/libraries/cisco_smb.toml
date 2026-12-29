@@ -1,5 +1,5 @@
 # Cisco Small Business / Cisco Business switches (SF/SG 300, 350, 500, 550, CBS). These do not run IOS.
-# Trunk ports are view-only: the default for allowed VLANs and the command that sets them differ between models.
+# The VLANs a trunk carries by default differ between models, so trunk rules depend on the software version.
 id = "cisco_smb"
 label = "Cisco Small Business"
 kind = "switch"
@@ -52,8 +52,9 @@ access = 'switchport mode access'
 trunk = 'switchport mode trunk'
 access_vlan = 'switchport access vlan (\d+)'
 native_vlan = 'switchport trunk native vlan (\d+)'
-allow = '(?!)'
-disallow = '(?!)'
+only = 'switchport trunk allowed vlan ([\d,-]+|all|none)'
+allow = 'switchport trunk allowed vlan add ([\d,-]+)'
+disallow = 'switchport trunk allowed vlan remove ([\d,-]+)'
 group = 'channel-group (\d+) .*'
 readonly = ['no switchport', 'ip address .*', 'switchport mode (?!access|trunk).*', 'switchport general .*']
 
@@ -69,6 +70,45 @@ enable = ["no shutdown"]
 disable = ["shutdown"]
 access = ["switchport mode access"]
 access_vlan = ["switchport access vlan {value}"]
+trunk = ["switchport mode trunk"]
+native_vlan = ["switchport trunk native vlan {value}"]
+allow_add = ["switchport trunk allowed vlan add {value}"]
+allow_remove = ["switchport trunk allowed vlan remove {value}"]
+
+[switch.power]
+command = "show power inline"
+row = '^\s*(?P<port>(?:fa|gi|te|tw|fi)\d+(?:/\d+){0,2})\s+(?:.*?\s)?(?P<state>Auto|Never)\b'
+on = 'Auto'
+
+[switch.settings.poe]
+write = { auto = ["power inline auto"], never = ["power inline never"] }
+
+[switch.settings.link]
+speeds = ["10", "100"]
+read = { fixed = 'no negotiation', speed = 'speed (?P<speed>\d+)', duplex = 'duplex (?P<duplex>full|half)' }
+write = { auto = ["negotiation"], fixed = ["no negotiation", "speed {speed}", "duplex {duplex}"] }
+
+[switch.settings.bpduguard]
+default = "default"
+read = { enabled = 'spanning-tree bpduguard enable', disabled = 'spanning-tree bpduguard disable' }
+write = { default = ["no spanning-tree bpduguard"], enabled = ["spanning-tree bpduguard enable"], disabled = ["spanning-tree bpduguard disable"] }
+
+[switch.settings.portfast]
+default = "default"
+read = { enabled = 'spanning-tree portfast' }
+write = { default = ["no spanning-tree portfast"], enabled = ["spanning-tree portfast"] }
+
+# 300 and 500 series: a trunk carries only the VLANs added to it.
+[[switch.versions]]
+from = "1"
+trunk_edits = true
+tagged_only = true
+
+# 350, 550 and CBS: a trunk carries every VLAN except those removed from it.
+[[switch.versions]]
+from = "2"
+trunk_edits = true
+default_allowed = "all"
 
 [switch.save]
 command = "copy running-config startup-config"

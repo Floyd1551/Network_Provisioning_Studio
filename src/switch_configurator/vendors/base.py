@@ -2,6 +2,7 @@
 import re
 from .. import driver as ios, port_errors
 from ..model import Device, Port, natural_key, safe_text, vlan_set
+from .settings import Settings
 
 CORE = frozenset({"description", "enabled", "mode", "access_vlan", "native_vlan", "allowed_vlans"})
 VLAN_FIELDS = {"mode", "access_vlan", "native_vlan", "allowed_vlans"}
@@ -76,6 +77,7 @@ class Driver:
     prompt = ""  # libraries name the prompt style their family uses
     ssh = ""
     trunk_edits = True
+    extras = Settings()  # power, speed, edge and voice settings, in this family's words
 
     def conceal(self, output): return output  # removes secrets before anything is shown or stored
 
@@ -107,20 +109,28 @@ class Driver:
         for patch in changes.ports.values():
             if "description" in patch and self.id != "cisco_ios": quoted(patch["description"])
 
-    def finish_device(self, outputs, ports, vlans, hostname, model="Unknown model", version="Unknown version"):
+    def full_name(self, name): return name  # tables often shorten port names
+
+    def expand(self, text, known): return [text]  # the ports a line of configuration is about
+
+    def finish_device(self, outputs, ports, vlans, hostname, model="Unknown model", version="Unknown version", lines=None):
         if not self.matches(outputs[self.version_command]):
             raise ValueError(f"Device identity does not match {self.label}; no configuration is allowed.")
         if not ports or not vlans or all(p.status == "unknown" for p in ports.values()):
             raise ValueError(f"{self.label}: required port/VLAN output was not recognized. Discovery stopped.")
+        power, offered = self.extras.power, self.capabilities
+        table = outputs.get(power["command"], "") if power else ""
+        self.extras.read(ports, lines or {}, outputs[self.running_command], "" if self.is_error(table) else table, self.full_name, lambda text: self.expand(text, ports.keys()), vlans)
+        if power and all(p.config["poe"] is None for p in ports.values()): offered = offered - {"poe"}
         for p in ports.values():
             if p.status == "unknown": p.manageable = False
             for key in set(p.config) - self.capabilities: p.config[key] = None
             p.vlan = "trunk" if p.config["mode"] == "trunk" else str(p.config["access_vlan"])
-        warnings = [f"Optional discovery unavailable: {cmd}" for cmd in self.optional if self.is_error(outputs.get(cmd, ""))]
+        warnings = [f"Optional discovery unavailable: {cmd}" for cmd in self.optional if not (power and cmd == power["command"]) and self.is_error(outputs.get(cmd, ""))]
         if self.experimental: warnings.append(f"{self.label}: experimental driver; not hardware-qualified.")
         return Device(hostname, model, version, dict(sorted(ports.items(), key=lambda item: natural_key(item[0]))),
                       vlans, outputs[self.running_command], outputs, warnings, self.id, self.label,
-                      self.capabilities, self.interface_pattern, self.persistence)
+                      offered, self.interface_pattern, self.persistence, choices=self.extras.choices, trunk_edits=self.trunk_edits)
 
     def identity(self, text):
         model = re.search(r"(?im)^\s*(?:Model(?: Number)?|Product Name|Platform)\s*:\s*(\S+)", text)
