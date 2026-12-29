@@ -140,6 +140,7 @@ class Service:
     def preview(self, changes):
         changes = copy.deepcopy(changes)
         device = self.discover()
+        self.driver.prepare(self, changes, device)
         generated = self.driver.commands(changes, device)
         before, after = [], []
         for name, patch in changes.ports.items():

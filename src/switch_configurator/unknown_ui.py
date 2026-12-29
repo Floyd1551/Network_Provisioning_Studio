@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDial
 from . import survey
 from .activity import Task
 from .dialogs import words
+from .theme import fit
 
 
 class UnknownDialog(QDialog):
@@ -43,7 +44,7 @@ class UnknownDialog(QDialog):
         self.terminal.setEnabled(True); self.shut.setText("Close")
         if self.transport.stopped.is_set(): super().reject(); return
         if error: self.state.setText(f"The details could not be collected. {error}"); return
-        self.collect.hide(); self.copy.show(); self.save.show(); self.text.show(); self.resize(900, 700)
+        self.collect.hide(); self.copy.show(); self.save.show(); self.text.show(); fit(self, 900, 700)
         self.note.setText("Read this before you share it. The app hid the passwords and keys it recognized, but it does not know this brand, so it may have missed some. Device names, usernames and addresses are still in it. "
                           "Type the exact model from the label at the top. The app sends nothing; you save a file and decide who gets it.")
         self.text.setPlainText(survey.compose(answers, self.transport.baud))

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QWizard, QWizardPage, QVBoxLayout, QFormLayout, Q
 from .scenarios import (ROUTER_SCENARIOS, SWITCH_SCENARIOS, unavailable, unavailable_switch,
                         compile_router, compile_switch)
 from .drivers import DRIVERS
+from ..theme import fit
 
 
 def wrapped(text=""):
@@ -229,7 +230,7 @@ class ProvisioningWizard(QWizard):
         self.result, self.commands, self.notes = None, [], []
         self.setWindowTitle("Provisioning scenario wizard")
         self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
-        self.resize(900, 740)
+        fit(self, 900, 740)
         self.setMinimumSize(760, 620)
         self.setButtonText(QWizard.WizardButton.FinishButton, "Add to draft")
         self.scenario_page = ScenarioPage(self)

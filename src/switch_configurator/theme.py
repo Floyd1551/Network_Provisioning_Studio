@@ -87,3 +87,9 @@ QScrollBar:horizontal {{ background:transparent; height:12px; }}
 QScrollBar::handle:horizontal {{ background:#4a545a; min-width:25px; border-radius:4px; margin:2px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }}
 """
+
+
+def fit(dialog, width, height):
+    """Open a dialog at this size, or smaller so its buttons stay above the taskbar on a small screen."""
+    room = dialog.screen().availableGeometry()
+    dialog.resize(min(width, room.width() - 20), min(height, room.height() - 50))

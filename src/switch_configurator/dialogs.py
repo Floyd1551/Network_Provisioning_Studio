@@ -5,6 +5,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout)
 from .first_setup import Answers, check
+from .theme import fit
 
 
 def words(text, name="", plain=True):
@@ -18,7 +19,7 @@ class ReviewDialog(QDialog):
     """Shows exactly what will be sent. Nothing is sent until the box is checked and Apply is chosen."""
     def __init__(self, target, commands, pages, note, warnings=(), parent=None, title="Review deployment"):
         super().__init__(parent)
-        self.setWindowTitle(title); self.resize(880, 730)
+        self.setWindowTitle(title); fit(self, 880, 730)
         layout = QVBoxLayout(self)
         layout.addWidget(words("Review the change", "brand")); layout.addWidget(words(target))
         if warnings:
@@ -93,7 +94,7 @@ class SetupDialog(QDialog):
 class ReportDialog(QDialog):
     def __init__(self, compose, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Report a problem"); self.resize(860, 680)
+        self.setWindowTitle("Report a problem"); fit(self, 860, 680)
         layout = QVBoxLayout(self)
         layout.addWidget(words("Report a problem", "brand"))
         layout.addWidget(words("This text helps to find the fault. The app removed the passwords and keys it recognized, but device names, usernames and addresses are still in it. Read it and delete anything you do not want to share. The app sends nothing; you save a file and decide who gets it."))

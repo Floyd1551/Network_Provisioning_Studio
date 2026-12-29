@@ -33,7 +33,7 @@ from .first_setup import Answers, looks_new, supported
 from .risks import risks
 from .undo import possible, reverse
 from .panel import FACE, JACK, NAME, PortPanel
-from .theme import CABLE, ERROR, LINK, MUTED, PLAIN, STYLE, TRUNK, cable_colors
+from .theme import CABLE, ERROR, LINK, MUTED, PLAIN, STYLE, TRUNK, cable_colors, fit
 from .panel_layout import layout as panel_layout, short
 
 def led(color): return f"<span style='color:{color}'>■</span>&nbsp;"
@@ -60,7 +60,7 @@ class PortEditor(QDialog):
     def __init__(self, names, device, store, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Configure selected ports")
-        self.resize(580, 700)
+        fit(self, 580, 700)
         self.store = store
         self.capabilities = device.capabilities
         layout = QVBoxLayout(self)

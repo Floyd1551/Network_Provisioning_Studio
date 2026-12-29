@@ -15,7 +15,7 @@ from ..model import natural_key
 from PySide6.QtCore import Qt
 from ..chrome import EmptyTree
 from ..panel import CARD, CardDelegate, FACE
-from ..theme import CABLES, LINK, MUTED
+from ..theme import CABLES, LINK, MUTED, fit
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
 
@@ -389,7 +389,7 @@ class ProvisioningPane(QWidget):
 
     def review(self, plan):
         if self.busy: QTimer.singleShot(50, lambda: self.review(plan)); return
-        dialog = QDialog(self); dialog.setWindowTitle("Review router / firewall provisioning"); dialog.resize(1000, 780)
+        dialog = QDialog(self); dialog.setWindowTitle("Review router / firewall provisioning"); fit(dialog, 1000, 780)
         layout = QVBoxLayout(dialog)
         title = QLabel(self.link() + " • " + plan.snapshot.hostname + " • " + self.service.driver.label); title.setWordWrap(True); layout.addWidget(title)
         warnings = QLabel("\n".join(plan.warnings) + "\n" + plan.persistence); warnings.setWordWrap(True); layout.addWidget(warnings)

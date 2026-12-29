@@ -118,7 +118,11 @@ def commands(changes: ChangeSet, device: Device):
         if patch.get("portfast") == "disabled": result.append(field_command("portfast", "disabled"))
         order = ("description", "mode", "access_vlan", "voice_vlan",
                  "native_vlan", "allowed_vlans", "poe", "speed", "duplex", "bpduguard")
-        result.extend(field_command(key, patch[key]) for key in order if key in patch)
+        for key in order:
+            if key not in patch: continue
+            # A switch that also supports ISL refuses a trunk until this is named.
+            if key == "mode" and patch[key] == "trunk" and device.ports[name].metadata.get("encapsulation") == "negotiate": result.append("switchport trunk encapsulation dot1q")
+            result.append(field_command(key, patch[key]))
         if "portfast" in patch and patch["portfast"] != "disabled": result.append(field_command("portfast", patch["portfast"]))
         if patch.get("enabled") is True: result.append("no shutdown")
         result.append("exit")

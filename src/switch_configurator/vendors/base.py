@@ -120,6 +120,8 @@ class Driver:
         version = re.search(r"(?im)(?:Software (?:image )?version|OS Version|Version|Junos)\s*[: ]\s*([\w.()/-]+)", text)
         return model[1] if model else "Unknown model", version[1] if version else "Unknown version"
 
+    def prepare(self, service, changes, device): pass  # reads anything else the commands for these changes depend on
+
     def deploy(self, service, preview):
         for command in preview.commands: service.execute(command)
 
@@ -160,6 +162,13 @@ class CiscoIOS(Driver):
         return super().matches(text) and not re.search(r"NX-OS|Nexus Operating", text, re.I)
 
     def parse(self, outputs): return ios.parse_device(outputs)
+
+    def prepare(self, service, changes, device):
+        for name, patch in changes.ports.items():
+            if patch.get("mode") != "trunk" or name not in device.ports: continue
+            found = re.search(r"(?im)^\s*Administrative Trunking Encapsulation:\s*(\S+)", service.execute(f"show interfaces {name} switchport | include Administrative Trunking", required=False))
+            if found: device.ports[name].metadata["encapsulation"] = found[1].lower()
+
     def commands(self, changes, device):
         self.validate(changes, device)
         return ios.commands(changes, device)

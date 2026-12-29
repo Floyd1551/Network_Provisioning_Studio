@@ -12,6 +12,7 @@ from .checkpoint import CheckPoint
 from .demo import SonicDemo, PANDemo, CheckPointDemo
 from .service import APIService
 from ..activity import Activity
+from ..theme import fit
 
 
 class APIPane(QWidget):
@@ -171,7 +172,7 @@ class APIPane(QWidget):
     def preview(self): self.run(lambda: self.service.preview(self.rules), self.review)
 
     def review(self, plan):
-        dialog = QDialog(self); dialog.setWindowTitle("Review native API deployment"); dialog.resize(900, 650)
+        dialog = QDialog(self); dialog.setWindowTitle("Review native API deployment"); fit(dialog, 900, 650)
         layout = QVBoxLayout(dialog)
         text = QPlainTextEdit(); text.setReadOnly(True)
         text.setPlainText("Target: " + plan.snapshot.hostname + "\nPlatform: " + plan.snapshot.platform + "\n\n" + "\n".join(plan.warnings) + "\n\n" + json.dumps(plan.operations, indent=2)); layout.addWidget(text)

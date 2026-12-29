@@ -31,6 +31,7 @@ The simulated connection uses Cisco IOS when Auto is selected. Choose another pl
 ## VLAN and persistence differences
 
 - On EXOS and JetStream, a port with one untagged VLAN and no tagged memberships appears as access; a port with tagged memberships appears as trunk. Allowed VLANs means tagged VLANs only and must exclude the native/PVID VLAN. Trunks require a finite, nonempty list, and referenced VLANs must exist or be staged for creation. More complex membership is read-only.
+- Some Catalysts (such as the 3750-X) refuse a trunk until its encapsulation is named. Before the review, the app asks the switch about each port that becomes a trunk, and adds `switchport trunk encapsulation dot1q` only where it is needed. Undo leaves that line in place; it has no effect on an access port.
 - AOS-CX and OS10 use additive trunk-list commands. The generated plan explicitly removes obsolete memberships before adding the requested list. OS10 requires explicit VLAN lists and limits IDs to 4093.
 - Junos and EXOS use VLAN names as configuration keys. Existing VLAN renaming and duplicate names are rejected.
 - Junos obtains an exclusive candidate lock, refuses a pre-existing dirty candidate, checks the active configuration under the lock, and requires positive `commit check` and `commit` acknowledgements. A successful commit persists across reboot. It does not use commit-confirmed or automatically undo a completed commit.

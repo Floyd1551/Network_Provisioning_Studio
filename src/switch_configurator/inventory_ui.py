@@ -2,6 +2,7 @@ from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
     QComboBox, QCheckBox, QLabel, QPushButton, QTreeWidgetItem, QMessageBox, QDialogButtonBox)
 from .chrome import EmptyTree
+from .theme import fit
 from .inventory import Inventory, DeviceProfile
 from .provisioning.drivers import DRIVERS
 from .vendors import DRIVERS as SWITCH_DRIVERS
@@ -11,7 +12,7 @@ class ProfileEditor(QDialog):
     def __init__(self, profile=None, parent=None):
         super().__init__(parent)
         self.profile = profile
-        self.setWindowTitle("Saved device"); self.resize(660, 640)
+        self.setWindowTitle("Saved device"); fit(self, 660, 640)
         layout = QVBoxLayout(self); form = QFormLayout(); layout.addLayout(form)
         self.fields = {}
         for key, title in (("name", "Display name"), ("site", "Site"), ("role", "Role"), ("platform", "Platform"), ("transport", "Connection"), ("host", "Hostname / IP / COM port"), ("port", "TCP port"), ("username", "Username"), ("model", "Model"), ("firmware", "Firmware"), ("trust_file", "Known-hosts / CA file")):
