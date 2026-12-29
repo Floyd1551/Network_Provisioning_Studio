@@ -1,6 +1,6 @@
 # Network Provisioning Studio 1.0 RC3
 
-**Windows installer:** run `NetworkProvisioningStudio-1.0.0rc5-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
+**Windows installer:** run `NetworkProvisioningStudio-1.0.0rc6-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
 
 **Portable Windows release:** extract the release ZIP and run `NetworkProvisioningStudio.exe`. No Python installation is needed for the packaged app. See [installation, upgrades and release limitations](docs/RELEASE.md). This release candidate is ready for local review and lab qualification; physical-device validation remains pending.
 
