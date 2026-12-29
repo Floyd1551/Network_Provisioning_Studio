@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QTextBrowser, QStackedWidget,
     QListWidget, QListWidgetItem, QAbstractItemView, QDialog, QDialogButtonBox,
     QFormLayout, QCheckBox, QMessageBox, QInputDialog, QScrollArea)
+from .bundles import member_of, next_number, summary, touched
 from .model import ChangeSet, PROFILES, natural_key, offered
 from .transport import DemoTransport, SerialTransport
 from .service import Service
@@ -27,6 +28,7 @@ from .autoconnect import AutoConnect
 from .login_ui import LoginBroker
 from .logins import LoginBook
 from .chrome import HistoryPage, Rail, StartPage, STATES, port_html, rows_html
+from .bundle_ui import BundleEditor
 from .cycle import ChangeStrip
 from .dialogs import ReportDialog, ReviewDialog, SetupDialog
 from .first_setup import Answers, looks_new, supported
@@ -292,7 +294,8 @@ class Window(QMainWindow):
         self.details = QTextBrowser(); self.details.setObjectName("details"); self.details.setOpenLinks(False)
         inspector.addWidget(self.details, 1)
         self.configure_button = button("Configure port…", self.configure, True)
-        inspector.addWidget(self.configure_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.bundle_button = button("Bundle ports…", self.edit_bundle)
+        actions = QVBoxLayout(); actions.addWidget(self.configure_button); actions.addWidget(self.bundle_button); actions.addStretch(); inspector.addLayout(actions)
         self.clear_button = button("Discard changes", self.clear_changes)
         self.preview_button = button("Review and apply…", self.preview_changes, True)
         self.undo_button = button("Undo last change…", lambda: self.undo_change(self.standing[1]))
@@ -722,6 +725,12 @@ class Window(QMainWindow):
         for widget in (self.ports, self.view, self.search): widget.setEnabled(available or (self.device is not None and self.reading))
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
         self.preview_button.setEnabled(available and bool(self.changes))
+        chosen = self.selected_ports() if self.device and not isinstance(self.device, Equipment) else []
+        held = {b.number: b for n in chosen if (b := member_of(self.device, n))}
+        self.bundle_button.setVisible(bool(chosen) and self.device.bundle_edits)
+        self.bundle_button.setText("Edit bundle…" if held else "Bundle ports…")
+        self.bundle_button.setEnabled(available and (len(held) == 1 or not held and len(chosen) > 1))
+        self.bundle_button.setToolTip("Change what this bundle carries, add or remove ports, or take it apart." if held else "Use several cables to the same device as one faster link that keeps working if one cable fails. Select two or more ports.")
         self.setup_button.setVisible(self.device is not None and supported(self.device) and self.live_or_simulated())
         self.setup_button.setEnabled(available and not self.changes)
         self.undo_button.setEnabled(available and self.standing[0] == "trial" and not self.changes and not possible(self.standing[1]))
@@ -1014,8 +1023,9 @@ class Window(QMainWindow):
         group_name = (lambda port: "Trunks" if port.vlan == "trunk" else f"VLAN {port.vlan}") if view == 1 else (lambda port: port.status.capitalize())
         if view: values = [port for port in values if self.port_matches(port)]
         if view: values.sort(key=lambda port: (natural_key(group_name(port)), natural_key(port.name)))
+        bundling = set(touched(self.device, self.changes))
         for port in values:
-            pending = " *" if port.name in self.changes.ports else ""
+            pending = " *" if port.name in self.changes.ports or port.name in bundling else ""
             mode = "TRUNK" if port.vlan == "trunk" else f"VLAN {port.vlan}"
             detail = port.config["description"] or ", ".join(n.name for n in port.neighbors)
             item = QListWidgetItem(f"{short(port.name)}{pending}\n● {port.status}\n{mode}\n{detail[:19]}")
@@ -1030,13 +1040,13 @@ class Window(QMainWindow):
                                     plug=color if up else ERROR if blocked else None, mark="!" if blocked else "×" if port.status == "disabled" else vlan, pending=bool(pending)))
             learned = f"\n{len({a.mac for a in port.addresses})} learned addresses" if port.addresses else ""
             item.setToolTip(f"{port.name}{' • ' + port.config['description'] if port.config['description'] else ''}\n{port.status} • {mode} • {port.speed} • PoE {port.poe} / {port.watts} W\nNeighbor: {port.neighbor}{learned}"
-                            + ("\nStaged changes" if pending else "") + ("\nRead-only: routed, channel-group, or template port" if not port.manageable else ""))
+                            + ("\nStaged changes" if pending else "") + (f"\nPart of {bundle.name}" if (bundle := member_of(self.device, port.name)) else "\nRead-only: routed, bundled, or template port" if not port.manageable else ""))
             if not view and not self.port_matches(port): item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.ports.addItem(item)
             item.setSelected(port.name in selected and bool(item.flags()))
         if view: self.ports.show_cards([(name, len(list(ports))) for name, ports in groupby(values, key=group_name)])
         else: self.ports.show_panel(members)
-        parts = [f"{count} {word}{'s' * (count != 1)}" for count, word in ((len(self.changes.ports), "port"), (len(self.changes.vlans) + len(self.changes.removed), "VLAN")) if count]
+        parts = [f"{count} {word}{'s' * (count != 1)}" for count, word in ((len(self.changes.ports), "port"), (len(self.changes.bundles), "bundle"), (len(self.changes.vlans) + len(self.changes.removed), "VLAN")) if count]
         self.pending.setText("Waiting to be applied: " + " and ".join(parts) if parts else "No changes waiting")
         used = sorted({int(port.vlan) for port in self.device.ports.values() if port.vlan.isdigit()})
         statuses = {port.status for port in self.device.ports.values()}
@@ -1044,7 +1054,7 @@ class Window(QMainWindow):
         if any(port.vlan == "trunk" for port in self.device.ports.values()): key.append(led(TRUNK) + "T&nbsp;trunk")
         key += ["No plug: no link"] + ["× turned off"] * ("disabled" in statuses) + [led(ERROR) + "!&nbsp;error"] * ("err-disabled" in statuses)
         if any(port.neighbors for port in self.device.ports.values()): key.append(f"<span style='color:{CABLE}'>●</span>&nbsp;neighbor known")
-        self.legend.setText("&nbsp;&nbsp;&nbsp; ".join(key + ["* change waiting"] * bool(self.changes.ports)))
+        self.legend.setText("&nbsp;&nbsp;&nbsp; ".join(key + ["* change waiting"] * bool(self.changes.ports or bundling)))
         self.selection_changed()
 
     def port_matches(self, port):
@@ -1072,7 +1082,8 @@ class Window(QMainWindow):
         items = self.ports.selectedItems()
         if self.device and items:
             port = self.device.ports[items[0].data(Qt.ItemDataRole.UserRole)]
-            self.details.setHtml(port_html(port, self.device.vlans, len(items), self.changes.ports.get(port.name), self.connected_html(port)))
+            self.details.setHtml(port_html(port, self.device.vlans, len(items), self.changes.ports.get(port.name), self.connected_html(port), member_of(self.device, port.name),
+                                          [summary(patch, self.device, number) for number, patch in self.changes.bundles.items() if port.name in touched(self.device, ChangeSet(bundles={number: patch}))]))
         else: self.details.setHtml(f"<p style='color:{MUTED}'>Select a port to see its settings and what is plugged into it. Hold Ctrl or Shift, or drag, to select several.</p>")
         self.configure_button.setText(f"Configure {len(items)} ports…" if len(items) > 1 else "Configure port…")
         self.update_controls()
@@ -1084,10 +1095,25 @@ class Window(QMainWindow):
             item.setSelected(True)
         if self.ports.selectedItems(): self.configure()
 
+    def selected_ports(self): return [item.data(Qt.ItemDataRole.UserRole) for item in self.ports.selectedItems()]
+
+    def edit_bundle(self):
+        """Stage a new bundle of the selected ports, or a change to the one they belong to."""
+        if self.busy or not self.device: return
+        names = self.selected_ports()
+        bundle = next((b for n in names if (b := member_of(self.device, n))), None)
+        staged = next((n for n, patch in self.changes.bundles.items() if set(names) & set(patch.get("ports", ()))), None)
+        number = bundle.number if bundle else staged or next_number(self.device, self.changes)
+        editor = BundleEditor(self.device, number, names, self.changes, self)
+        if editor.exec() != QDialog.DialogCode.Accepted: return
+        self.changes = editor.result_changes
+        self.render_ports()
+
     def configure(self):
         if self.busy or not self.device: return
-        names = [item.data(Qt.ItemDataRole.UserRole) for item in self.ports.selectedItems()]
+        names = self.selected_ports()
         if not names: return
+        if self.device.bundle_edits and len({b.number for n in names if (b := member_of(self.device, n))}) == 1 and all(member_of(self.device, n) for n in names): self.edit_bundle(); return
         if any(not self.device.ports[name].manageable for name in names):
             QMessageBox.warning(self, "Read-only selection", "Routed, EtherChannel, and template-derived ports require manual configuration.")
             return

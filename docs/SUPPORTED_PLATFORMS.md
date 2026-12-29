@@ -25,7 +25,9 @@ Core editing means port description, administrative enable/disable, access/trunk
 - Where a brand sets speed and duplex with one command, choose automatic for both, or a fixed speed with full or half duplex. Fixed 1000 is offered only where the switch accepts it.
 - Voice VLAN is offered on Cisco IOS, NX-OS and Junos. Elsewhere, use trunk mode with the computer's VLAN as native and the phone's VLAN allowed.
 - A role profile loads the supported fields, uses the nearest value the switch accepts, and names the fields it skipped.
-- Port bundling (LACP) cannot be set up yet. Ports already in a bundle are read-only.
+- Port bundles (LACP, EtherChannel) can be made, changed and taken apart on Cisco IOS / IOS-XE, Cisco NX-OS and Arista EOS. Select the ports and choose **Bundle ports…**. New bundles use LACP; an existing bundle keeps its own mode. Routed, vPC and MLAG bundles are view-only.
+- Set up the same bundle on the device at the other end. The ports must be the same kind, with the same speed and duplex setting.
+- On other brands, bundles cannot be changed yet and their ports are read-only.
 
 ## Platform selection and discovery
 

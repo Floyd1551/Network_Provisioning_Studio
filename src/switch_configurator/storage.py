@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime, timezone
 import uuid
 from contextlib import contextmanager
+from .bundles import touched
 
 
 class Store:
@@ -44,7 +45,8 @@ class Store:
         path.mkdir(parents=True)
         (path / "before.cfg").write_text(device.running, encoding="utf-8")
         (path / "commands.txt").write_text("\n".join(commands), encoding="utf-8")
-        intent = {"driver": device.driver_id, "platform": device.platform, "hostname": device.hostname, "model": getattr(device, "model", ""), "ports": changes.ports, "vlans": changes.vlans, "removed": changes.removed}
+        intent = {"driver": device.driver_id, "platform": device.platform, "hostname": device.hostname, "model": getattr(device, "model", ""), "ports": changes.ports, "vlans": changes.vlans, "removed": changes.removed, "bundles": changes.bundles}
+        if changes.bundles: intent["members"] = touched(device, changes)
         if hasattr(device, "ports"): intent["before"] = self.settings(device, intent)
         (path / "intent.json").write_text(json.dumps(intent, indent=2), encoding="utf-8")
         with self.db() as db: db.execute("INSERT INTO history VALUES (?,?,?,?,?)", (ident, stamp, device.hostname, "applying", str(path)))
@@ -63,7 +65,8 @@ class Store:
     def settings(device, intent):
         """The settings of everything a change touches, kept so that the change can be undone."""
         numbers = sorted({int(n) for n in intent["vlans"]} | set(intent["removed"]))
-        return {"ports": {name: copy.deepcopy(device.ports[name].config) for name in intent["ports"] if name in device.ports}, "vlans": {str(n): device.vlans.get(n) for n in numbers}}
+        return {"ports": {name: copy.deepcopy(device.ports[name].config) for name in dict.fromkeys([*intent["ports"], *intent.get("members", ())]) if name in device.ports}, "vlans": {str(n): device.vlans.get(n) for n in numbers},
+                "bundles": {str(n): dict(ports=list(b.ports), protocol=b.protocol, **b.config) if (b := device.bundles.get(int(n))) else None for n in intent.get("bundles", ())}}
 
     def standing(self, device, normalize):
         """("trial", folder) when the latest change runs but was not written to memory, ("kept", "") when it was, else ("", "")."""

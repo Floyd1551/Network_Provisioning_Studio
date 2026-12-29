@@ -1,5 +1,6 @@
 """IOS-specific parsing and generation. No GUI or serial dependencies."""
 import re
+from . import bundles
 from .model import Device, Port, ChangeSet, interface_name, physical_interface, natural_key, vlan_set
 
 # Percent-prefixed CLI diagnostics are conservative failures. Normal IOS syslog
@@ -57,6 +58,8 @@ def parse_port(name, lines):
             port.config["bpduguard"] = "enabled" if line.endswith("enable") else "disabled"
         if line == "no switchport" or line.startswith(("channel-group ", "source template ")):
             port.manageable = False
+            if match := re.fullmatch(r"channel-group (\d+) mode (\w+).*", line): port.metadata.update(bundle=int(match[1]), protocol=match[2])
+            else: port.metadata["fixed"] = True
     return port
 
 
@@ -93,8 +96,10 @@ def parse_device(outputs):
             port = ports[interface_name(match[1])]
             port.poe, port.watts = match[3], match[4]
     warnings = [f"Optional discovery unavailable: {cmd}" for cmd, output in outputs.items() if ERROR.search(output)]
-    return Device(host, model[1] if model else "Unknown model", release[1] if release else "Unknown version",
-                  dict(sorted(ports.items(), key=lambda item: natural_key(item[0]))), vlans, running, outputs, warnings)
+    device = Device(host, model[1] if model else "Unknown model", release[1] if release else "Unknown version",
+                    dict(sorted(ports.items(), key=lambda item: natural_key(item[0]))), vlans, running, outputs, warnings, bundle_edits=True)
+    device.bundles = bundles.read(device.ports, config_blocks(running), status, r"Port-channel(\d+)", parse_port)
+    return device
 
 
 def field_command(key, value):
@@ -113,6 +118,8 @@ def commands(changes: ChangeSet, device: Device):
     changes.validate(device)
     result = ["configure terminal"]
     for number, name in sorted(changes.vlans.items()): result += [f"vlan {number}", f"name {name}", "exit"]
+    leave, join = bundles.commands(changes, device, "Port-channel", field_command)
+    result += leave
     for name, patch in sorted(changes.ports.items(), key=lambda item: natural_key(item[0])):
         result.append(f"interface {name}")
         # Disable before edits; enable only after the rest of the intended policy is installed.
@@ -128,6 +135,7 @@ def commands(changes: ChangeSet, device: Device):
         if "portfast" in patch and patch["portfast"] != "disabled": result.append(field_command("portfast", patch["portfast"]))
         if patch.get("enabled") is True: result.append("no shutdown")
         result.append("exit")
+    result += join
     result.extend(f"no vlan {number}" for number in sorted(changes.removed))
     return result + ["end"]
 
@@ -145,4 +153,4 @@ def verify(changes, after):
     for number, name in changes.vlans.items():
         if after.vlans.get(number) != name: mismatches.append(f"VLAN {number}: name/existence mismatch")
     mismatches += [f"VLAN {number}: still present" for number in changes.removed if number in after.vlans]
-    return mismatches
+    return mismatches + bundles.verify(changes, after)

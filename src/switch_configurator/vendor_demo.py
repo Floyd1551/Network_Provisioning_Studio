@@ -86,6 +86,8 @@ class VendorDemoTransport:
                     line = line.replace("connected", "disabled").replace("LinkUp", "LinkDown").replace("yes up", "no down").replace("up up", "down down").replace(" E A ", " D R ")
                     if self.driver.id == "dell_os10": line = line.replace(" up ", " down ")
                 lines[index] = line
+        for name, body in self.sections.items():
+            if match := re.fullmatch(r"(?i)port-channel(\d+)", name): lines.append(f"Po{match[1]} -- connected {'trunk' if 'switchport mode trunk' in body else 1} full 2G N/A")
         return "\n".join(lines)
 
     def serialize(self):
@@ -97,6 +99,7 @@ class VendorDemoTransport:
         for name, body in self.sections.items():
             if re.fullmatch(r"vlan\s*\d+", name): continue
             lines += ["interface " + name] + [" " + line for line in body]
+        if getattr(self, "lacp", False): lines.insert(1, "feature lacp")
         self.running = "\n".join(lines + ["end"])
 
     def command(self, command):
@@ -119,6 +122,11 @@ class VendorDemoTransport:
         if command in ("configure", "configure terminal", "exit", "end"):
             self.context = None
             return ""
+        if command == "feature lacp" and self.driver.id == "cisco_nxos": self.lacp = True; self.serialize(); return ""
+        if command.startswith("no interface ") and self.sections.pop(command[13:], None) is not None:
+            number = re.search(r"\d+$", command)[0]
+            for body in self.sections.values(): body[:] = [line for line in body if not line.startswith(f"channel-group {number} ")]
+            self.context = None; self.serialize(); return ""
         match = re.fullmatch(r"(?:interface vlan|vlan) (\d+)", command)
         if match:
             number = int(match[1])
@@ -129,6 +137,7 @@ class VendorDemoTransport:
         if command.startswith("interface "):
             name = command[10:]
             if self.driver.id == "dell_os10": name = name.replace(" ", "")
+            if self.driver.id in ("arista_eos", "cisco_nxos") and re.fullmatch(self.driver.bundle_name + r"\d+", name): self.sections.setdefault(name, [])
             if name not in self.sections: return "% Invalid interface"
             self.context = ("port", name)
             return ""
@@ -142,6 +151,15 @@ class VendorDemoTransport:
             def replace(prefixes, value=None):
                 body[:] = [line for line in body if not any(line == prefix or line.startswith(prefix + " ") for prefix in prefixes)]
                 if value: body.append(value)
+            shared = ("switchport mode", "switchport access vlan", "switchport trunk native vlan", "switchport trunk allowed vlan")
+            if (joined := re.fullmatch(r"channel-group (\d+) mode \w+", command)) and self.driver.id in ("arista_eos", "cisco_nxos"):
+                if self.driver.id == "cisco_nxos" and "mode on" not in command and not getattr(self, "lacp", False): return "ERROR: LACP process needs to be started before configuring active mode"
+                self.sections.setdefault(self.driver.bundle_name + joined[1], [line for line in body if line.startswith(shared) or line == "switchport"])
+                replace(("channel-group",), command); self.serialize(); return ""
+            if command == "no channel-group": replace(("channel-group",)); self.serialize(); return ""
+            if name.lower().startswith("port-channel") and self.driver.id == "cisco_nxos" and command.startswith(shared):  # NX-OS copies it to the members; EOS does not
+                for other, lines in self.sections.items():
+                    if f"channel-group {re.search('[0-9]+$', name)[0]} mode" in "\n".join(lines): lines[:] = [x for x in lines if not x.startswith(" ".join(command.split()[:-1]) + " ")] + [command]
             bare = command.removeprefix("no ")
             slot = next((s for s in SLOTS if bare == s or bare.startswith(s + " ")), None)
             if slot and not (self.driver.id == "arista_eos" and slot == "spanning-tree bpduguard"):

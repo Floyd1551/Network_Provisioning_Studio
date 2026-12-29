@@ -9,6 +9,7 @@ from .vendors.library import Equipment
 from .model import ChangeSet, interface_name
 from .readback import block, with_block, with_row
 from .provisioning.console import BEFORE, RouterSession, open_session, recognize
+from .bundles import summary, touched
 from .vendors import conceal, get_driver, identify, probes
 
 FEW = 12  # up to this many changed ports are read one by one; beyond that, whole tables are faster
@@ -144,12 +145,12 @@ class Service:
         self.known = device
         return device
 
-    def newer(self, device, names=()):
+    def newer(self, device, names=(), whole=False):
         """The device's configuration if it is no longer the one in this reading, or None. names are checked line by line."""
         self.log("[stage] Checking that nothing else changed…")
         stamp = self.driver.stamp(device.running)
         # The stamp moves when someone leaves configuration mode, so ports about to be changed are compared as well.
-        if stamp and len(names) <= FEW and self.driver.stamp(self.read(self.driver.stamp_command, required=False)) == stamp \
+        if stamp and not whole and len(names) <= FEW and self.driver.stamp(self.read(self.driver.stamp_command, required=False)) == stamp \
                 and all(block(self.read(self.driver.port_command.format(name), required=False), name) == block(device.running, name) for name in names): return None
         running, same = self.read(self.driver.running_command), self.driver.normalize_config
         return None if same(running) == same(device.running) else running
@@ -157,7 +158,7 @@ class Service:
     def read_change(self, known, changes):
         """Read back only what a change touched. Anything unexpected leads to a wider reading."""
         driver, names = self.driver, list(changes.ports)
-        if not driver.port_command or not names or len(names) > FEW or changes.vlans or changes.removed: return self.reread(known)
+        if not driver.port_command or not names or len(names) > FEW or changes.vlans or changes.removed or changes.bundles: return self.reread(known)
         self.log("[stage] Reading back the changed ports…")
         running, status, power = known.running, known.evidence[driver.status_command], known.evidence.get("show power inline", "")
         for name in names:
@@ -221,7 +222,7 @@ class Service:
         if known is None or driver.version_command not in known.evidence: return self.discover()
         running = self.newer(known)
         if running is not None: return copy.deepcopy(self.reread(known, {driver.running_command: running}))
-        vlans = changes.vlans or changes.removed or any({"access_vlan", "voice_vlan", "native_vlan", "allowed_vlans"} & set(patch) for patch in changes.ports.values())
+        vlans = changes.vlans or changes.removed or changes.bundles or any({"access_vlan", "voice_vlan", "native_vlan", "allowed_vlans"} & set(patch) for patch in changes.ports.values())
         if vlans and driver.vlan_command and driver.vlan_command != driver.running_command: known = self.rebuild(known, {driver.vlan_command: self.read(driver.vlan_command)})
         return copy.deepcopy(known)
 
@@ -238,6 +239,10 @@ class Service:
         for number, name in changes.vlans.items():
             before.append(f"VLAN {number}: {device.vlans.get(number, '(absent)')}\n")
             after.append(f"VLAN {number}: {name}\n")
+        for number, patch in changes.bundles.items():
+            old = device.bundles.get(number)
+            before.append(f"{old.name}: {', '.join(old.ports)}; {old.config}\n" if old else f"Bundle {number}: (absent)\n")
+            after.append(summary(patch, device, number) + "\n")
         for number in changes.removed: before.append(f"VLAN {number}: {device.vlans.get(number)}\n"); after.append(f"VLAN {number}: (absent)\n")
         diff = "".join(difflib.unified_diff(before, after, fromfile="Current configuration model", tofile="Requested configuration model"))
         return Preview(device, changes, generated, diff or "No modeled value changes. Commands will still be sent.")
@@ -246,10 +251,11 @@ class Service:
         # Comparing with the reviewed snapshot protects it from concurrent edits.
         if self.driver is None or self.driver.id != preview.device.driver_id: raise RuntimeError("Preview belongs to another platform; review again.")
         if self.driver.commands(preview.changes, preview.device) != preview.commands: raise RuntimeError("Preview was modified; review again.")
-        if self.newer(preview.device, list(preview.changes.ports)) is not None:
+        # A bundle is more than its ports, so then the whole configuration is compared.
+        if self.newer(preview.device, list(preview.changes.ports), bool(preview.changes.bundles)) is not None:
             raise RuntimeError("Configuration changed since preview. Nothing applied; generate a new preview.")
         path = self.store.begin(preview.device, preview.changes, preview.commands)
-        return self.carry_out(path, lambda: self.driver.deploy(self, preview), lambda after: self.driver.verify(preview.changes, after), preview.changes.ports,
+        return self.carry_out(path, lambda: self.driver.deploy(self, preview), lambda after: self.driver.verify(preview.changes, after), [*preview.changes.ports, *(n for n in touched(preview.device, preview.changes) if n not in preview.changes.ports)],
                               lambda: self.read_change(preview.device, preview.changes), lambda: self.reread(preview.device))
 
     def carry_out(self, path, deploy, verify, ports=(), result=None, recheck=None):

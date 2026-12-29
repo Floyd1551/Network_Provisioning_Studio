@@ -1,5 +1,6 @@
 """Say in plain words when a change could cut off other equipment, or the user. No GUI dependencies."""
 import re
+from .bundles import touched
 
 HARMLESS = {"description", "poe"}
 
@@ -20,7 +21,8 @@ def carries_network(neighbor):
 def risks(device, changes, own_macs=(), over_network=False):
     """One sentence for each port that needs a second look. device must hold what is connected to its ports."""
     own, found = {plain_mac(mac) for mac in own_macs}, []
-    for name, patch in changes.ports.items():
+    bundled = touched(device, changes)
+    for name, patch in {**{n: {"bundle": True} for n in bundled}, **changes.ports}.items():
         port = device.ports.get(name)
         if port is not None and patch.get("poe") == "never" and port.poe == "on":
             found.append(f"{name} is powering the device plugged into it. Without power, that device will switch off.")
@@ -35,6 +37,10 @@ def risks(device, changes, own_macs=(), over_network=False):
             found.append(f"{name} is a trunk, a link that carries several VLANs and usually leads to another switch or access point. {effect}")
         elif len({a.mac for a in port.addresses or ()}) > 4:
             found.append(f"{name} has {len({a.mac for a in port.addresses})} devices behind it, so another switch is probably connected there. {effect}")
-    if over_network and any(set(patch) - HARMLESS for patch in changes.ports.values()) and not any("this computer" in text for text in found):
+    if bundled:
+        apart = [device.bundles[n].name for n, patch in changes.bundles.items() if patch.get("ports") == []]
+        found.append("Both ends of a bundle must match. Make the same change on the device at the other end, or these links may stay down." if not apart else
+                     f"{' and '.join(apart)} will become separate links. If they still lead to the same device, spanning tree should keep all but one of them idle. Without it they form a loop, so unplug the extra cables first.")
+    if over_network and (bundled or any(set(patch) - HARMLESS for patch in changes.ports.values())) and not any("this computer" in text for text in found):
         found.append("You are connected over the network, and the port you use could not be worked out. A console cable is safer for this change.")
     return found

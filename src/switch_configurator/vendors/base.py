@@ -1,6 +1,7 @@
 """Platform driver contract and shared, conservative parsing utilities."""
 import re
 from .. import driver as ios, port_errors
+from ..bundles import touched
 from ..model import Device, Port, natural_key, safe_text, vlan_set
 from .settings import Settings
 
@@ -196,8 +197,8 @@ class CiscoIOS(Driver):
     def parse(self, outputs): return ios.parse_device(outputs)
 
     def prepare(self, service, changes, device):
-        for name, patch in changes.ports.items():
-            if patch.get("mode") != "trunk" or name not in device.ports: continue
+        for name in {n: 1 for n, patch in changes.ports.items() if patch.get("mode") == "trunk"} | dict.fromkeys(touched(device, changes)):
+            if name not in device.ports: continue
             found = re.search(r"(?im)^\s*Administrative Trunking Encapsulation:\s*(\S+)", service.execute(f"show interfaces {name} switchport | include Administrative Trunking", required=False))
             if found: device.ports[name].metadata["encapsulation"] = found[1].lower()
 

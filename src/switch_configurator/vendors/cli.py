@@ -2,6 +2,7 @@
 import re
 from .base import Driver, CORE, VLAN_FIELDS, blocks, standard_vlans, compact, quoted
 from ..driver import parse_port, field_command
+from .. import bundles
 from ..model import Port, vlan_set
 from .settings import Settings
 
@@ -31,23 +32,26 @@ class EOS(Driver):
                       {"command": "show poe", "row": r"^\s*(?P<port>Et\S*\d)\s"})
     capabilities = CORE | {"portfast", "bpduguard"} | extras.keys
     optional, live = ("show inventory", "show poe"), ("show poe",)
+    bundle_name = "Port-Channel"
 
     def full_name(self, name): return self.canonical(name)
 
     def canonical(self, name): return re.sub(r"^(?:Et|Eth)(?=\d)", "Ethernet", name)
+
+    def read_port(self, name, lines):
+        p = parse_port(name, ["switchport mode access"] + lines)
+        if "spanning-tree portfast normal" in lines: p.config["portfast"] = "disabled"
+        if self.id == "cisco_nxos":
+            p.config["enabled"] = "no shutdown" in lines
+            if "switchport" not in lines and not any(line.startswith("switchport ") for line in lines): p.manageable = False; p.metadata["fixed"] = True
+        return p
 
     def parse(self, outputs):
         running = outputs[self.running_command]
         ports = {}
         for name, lines in blocks(running).items():
             name = self.canonical(name)
-            if not re.fullmatch(self.interface_pattern, name): continue
-            p = parse_port(name, ["switchport mode access"] + lines)
-            if "spanning-tree portfast normal" in lines: p.config["portfast"] = "disabled"
-            if self.id == "cisco_nxos":
-                p.config["enabled"] = "no shutdown" in lines
-                if "switchport" not in lines and not any(line.startswith("switchport ") for line in lines): p.manageable = False
-            ports[name] = p
+            if re.fullmatch(self.interface_pattern, name): ports[name] = self.read_port(name, lines)
         for line in outputs[self.status_command].splitlines():
             m = re.match(r"^\s*(\S+)\s+(.*?)\s+(connected|notconnect|disabled|errdisabled|err-disabled|inactive|suspended|notpresent|sfpAbsent)\s+(\S+)\s+(\S+)\s+(\S+)", line, re.I)
             if not m: continue
@@ -60,12 +64,21 @@ class EOS(Driver):
             p.status = {"errdisabled": "err-disabled"}.get(m[3].lower(), m[3].lower())
             p.speed = m[6]
             if m[4] == "routed": p.manageable = False
-        return self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]), lines={self.canonical(name): body for name, body in blocks(running).items()})
+        device = self.finish_device(outputs, ports, standard_vlans(outputs[self.vlan_command]), hostname(running), *self.identity(outputs[self.version_command]), lines={self.canonical(name): body for name, body in blocks(running).items()})
+        device.bundles, device.bundle_edits = bundles.read(device.ports, blocks(running), outputs[self.status_command], self.bundle_name + r"(\d+)", self.read_port), True
+        return device
+
+    def word(self, key, value):
+        """One setting as a command, for ports that join a bundle."""
+        if key in self.extras.keys and key == "portfast": return self.extras.rules[key]["write"]["disabled"][0]
+        return field_command(key, value)
 
     def commands(self, changes, device):
         self.validate(changes, device)
         result = ["configure terminal"]
         for number, name in sorted(changes.vlans.items()): result += [f"vlan {number}", f"name {name}", "exit"]
+        leave, join = bundles.commands(changes, device, self.bundle_name, self.word)
+        result += leave
         for name, patch in changes.ports.items():
             result.append("interface " + name)
             if patch.get("enabled") is False: result.append("shutdown")
@@ -77,10 +90,11 @@ class EOS(Driver):
             if "portfast" in own and patch["portfast"] != "disabled": result.append(field_command("portfast", patch["portfast"]))
             if patch.get("enabled") is True: result.append("no shutdown")
             result.append("exit")
-        return result + ["end"]
+        return result + join + ["end"]
 
 
 class NXOS(EOS):
+    bundle_name = "port-channel"
     save_confirmed = r"Copy complete"
     id = "cisco_nxos"
     label = "Cisco NX-OS (standalone)"

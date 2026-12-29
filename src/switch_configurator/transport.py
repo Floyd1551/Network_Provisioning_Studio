@@ -373,7 +373,7 @@ class DemoTransport:
         self.ports, self.host = {}, "Switch" if new else "LAB-ACCESS-01"
         self.saved, self.domain, self.addresses, self.gateway, self.users, self.lines, self.keys, self.crypto = "", "", {}, "", {}, [], False, True
         self.vlans = {1: "default"} if new else {1: "default", 10: "STAFF", 20: "VOICE", 30: "SECURITY", 99: "MANAGEMENT"}
-        self.context = None
+        self.context, self.bundles = None, {}
         for number in range(1, 29):
             name = ("GigabitEthernet1/0/" + str(number)) if number <= 24 else ("TenGigabitEthernet1/1/" + str(number - 24))
             p = Port(name)
@@ -397,10 +397,16 @@ class DemoTransport:
             for key, value in port.config.items():
                 if key in ("portfast", "bpduguard") and value == "default" or value == "dynamic auto": continue
                 lines.append(" " + field_command(key, value))
+            if "bundle" in port.metadata: lines.append(" channel-group {bundle} mode {protocol}".format(**port.metadata))
             lines.append("!")
+        for number, port in sorted(self.bundles.items()):
+            lines += [f"interface Port-channel{number}"] + [" " + field_command(k, port.config[k]) for k in ("mode", "access_vlan", "native_vlan", "allowed_vlans") if port.config[k] != "dynamic auto"] + ["!"]
         for name, address in self.addresses.items(): lines += ["interface " + name, " " + address, "!"]
         if self.gateway: lines.append(self.gateway)
         return "\n".join(lines + ["line con 0", "line vty 0 4"] + self.lines + ["line vty 5 15"] + self.lines + ["end"])
+
+    @staticmethod
+    def lines_of(port): return [field_command(k, v) for k, v in port.config.items() if v not in ("default", "dynamic auto")]
 
     def stamp(self):
         """Different for every configuration, as the time of the last change is on a real switch."""
@@ -424,6 +430,9 @@ class DemoTransport:
                 c = port.config
                 state = "disabled" if not c["enabled"] else ("err-disabled" if i == 14 else "notconnect" if i % 5 == 4 else "connected")
                 result.append(f"{name} {c['description'] or ' '} {state} {'trunk' if c['mode'] == 'trunk' else c['access_vlan']} a-full a-1000 10/100/1000BaseTX")
+            for number, port in sorted(self.bundles.items()):
+                up = any(p.metadata.get("bundle") == number and p.config["enabled"] for p in self.ports.values())
+                result.append(f"Po{number}  {'connected' if up else 'notconnect'} {'trunk' if port.config['mode'] == 'trunk' else port.config['access_vlan']} a-full a-1000")
             return "\n".join(result)
         if command == "show interfaces status err-disabled":
             return "Port      Name               Status       Reason               Err-disabled Vlans\n" + "\n".join(f"{line.split()[0]}  Desk 15  err-disabled bpduguard" for line in DemoTransport.command(self, "show interfaces status").splitlines() if " err-disabled " in line)
@@ -457,6 +466,23 @@ class DemoTransport:
         if self.context and self.context[0] == "svi" and command.startswith(("ip address ", "no shutdown")):
             if command != "no shutdown": self.addresses[self.context[1]] = command
             return ""
+        if m := re.fullmatch(r"interface Port-channel(\d+)", command): self.bundles.setdefault(int(m[1]), Port("Port-channel" + m[1])); self.context = ("bundle", int(m[1])); return ""
+        if m := re.fullmatch(r"no interface Port-channel(\d+)", command):
+            for port in self.ports.values():
+                if port.metadata.get("bundle") == int(m[1]): port.metadata.clear(); port.config["enabled"] = False  # as real switches do
+            self.bundles.pop(int(m[1]), None); return ""
+        if self.context and self.context[0] == "bundle" and (command == "no shutdown" or command.startswith("switchport ")):
+            number = self.context[1]
+            if command != "no shutdown":
+                for port in [self.bundles[number]] + [p for p in self.ports.values() if p.metadata.get("bundle") == number]: port.config = parse_port(port.name, self.lines_of(port) + [command]).config
+            return ""
+        if self.context and self.context[0] == "port" and (m := re.fullmatch(r"channel-group (\d+) mode (\w+)", command)):
+            port = self.ports[self.context[1]]
+            shared = lambda p: [p.config[k] for k in ("mode", "access_vlan", "native_vlan", "allowed_vlans")]
+            if int(m[1]) not in self.bundles: self.bundles[int(m[1])] = Port("Port-channel" + m[1], dict(port.config))
+            elif shared(port) != shared(self.bundles[int(m[1])]): return "Command rejected: the port does not match the port-channel"
+            port.metadata.update(bundle=int(m[1]), protocol=m[2]); return f"Creating a port-channel interface Port-channel {m[1]}\n"
+        if self.context and self.context[0] == "port" and command == "no channel-group": self.ports[self.context[1]].metadata.clear(); return ""
         if m := re.fullmatch(r"no vlan (\d+)", command): self.vlans.pop(int(m[1]), None); return ""
         if command in ("terminal length 0", "terminal width 511", "configure terminal"): return ""
         if command in ("end", "exit"):
