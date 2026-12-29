@@ -6,6 +6,7 @@ from .cables import bad_cables
 
 
 class Activity(QWidget):
+    changed = Signal(str, bool)  # the current step, and whether work is still going on
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0)
@@ -16,15 +17,21 @@ class Activity(QWidget):
         self.active = False
 
     def begin(self, message):
-        self.active = True; self.text.setText(message); self.bar.show()
+        self.active = True; self.text.setText(message); self.bar.show(); self.changed.emit(message, True)
 
     def stage(self, message):
-        if self.active and message.startswith('[stage] '): self.text.setText(message[8:])
+        if self.active and message.startswith('[stage] '): self.text.setText(message[8:]); self.changed.emit(message[8:], True)
 
     def end(self, message=None):
         if self.active or message is not None:
             self.text.setText(message or 'Operation completed.'); self.active = False
-        self.bar.hide()
+        self.bar.hide(); self.changed.emit(self.text.text(), False)
+
+    def follow(self, other):
+        """Show another page's work here while it runs, and nothing afterwards."""
+        def show(message, active):
+            self.text.setText(message); self.bar.setVisible(active); self.setVisible(active)
+        self.hide(); other.changed.connect(show)
 
 
 class PortScan(QThread):

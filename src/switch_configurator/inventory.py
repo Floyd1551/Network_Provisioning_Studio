@@ -118,6 +118,15 @@ class Inventory:
 
     def credentials(self, ident): return self.secure_store().read(ident)
 
+    def known(self, profile):
+        """The saved device this session belongs to. A COM port can lead to any device, so it is not compared."""
+        same = lambda p: (p.name, p.platform, p.model, p.transport) + (() if p.transport == "Serial" else (p.host, p.port))
+        return next((p for p in self.all() if same(p) == same(profile)), None)
+
+    def captures(self): return self.store.setting("captures", {})
+
+    def captured(self, ident, folder): self.store.set_setting("captures", self.captures() | {ident: str(folder)})
+
     def connection_credentials(self, profile):
         current = next((p for p in self.all() if p.id == profile.id), None)
         fields = ("platform", "host", "port", "username", "transport", "trust_file", "api_context")

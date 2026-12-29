@@ -346,6 +346,8 @@ class Window(QMainWindow):
         self.saved_devices = InventoryPane(store, self)
         self.saved_devices.connect_requested.connect(self.load_saved_connection)
         self.saved_devices.capture_requested.connect(self.capture_lab_evidence)
+        self.saved_devices.save_requested.connect(self.save_connected_device)
+        for source in (self.connection_activity, self.provisioning.operation_activity): self.saved_devices.progress.follow(source)
         self.rail.add(self.saved_devices, "Saved", "saved", "Saved devices and logins")
         self.tabs.currentChanged.connect(self.show_header)
         self.provisioning.controls_changed.connect(self.update_controls)
@@ -718,6 +720,7 @@ class Window(QMainWindow):
         self.setup_button.setVisible(self.device is not None and supported(self.device) and self.live_or_simulated())
         self.setup_button.setEnabled(available and not self.changes)
         self.undo_button.setEnabled(available and self.standing[0] == "trial" and not self.changes and not possible(self.standing[1]))
+        self.saved_devices.allow(bool(self.sessions()) and not self.busy and not self.provisioning.busy)
         self.topology.can_stage(available and not isinstance(self.device, Equipment))
         savable = self.service is None or self.service.driver is None or bool(self.service.driver.save_command)
         self.strip.show_state(self.pending.text(), self.standing[0] == "trial", self.standing[0] == "kept", savable, self.device is not None)
@@ -923,8 +926,8 @@ class Window(QMainWindow):
             pane.mode.setCurrentText("SSH"); pane.host.setText(profile.host); pane.port.setText(str(profile.port))
             pane.username.setText(profile.username); pane.password.setText(credentials.get("password", "")); pane.secret.setText(credentials.get("secret", "")); pane.known_hosts.setText(profile.trust_file)
             self.tabs.setCurrentWidget(pane)
-        elif profile.platform in DRIVERS:
-            self.platform.setCurrentIndex(self.platform.findData(profile.platform))
+        elif profile.platform in DRIVERS or profile.transport == "Serial" and (profile.platform in EQUIPMENT or profile.platform in ROUTER_DRIVERS):
+            self.platform.setCurrentIndex(max(0, self.platform.findData(profile.platform)))  # a router on a console cable is recognized while connecting
             if profile.transport == "Serial":
                 index = self.source.findData(profile.host)
                 if index < 0: self.source.addItem(profile.name + " — " + profile.host, profile.host); index = self.source.count() - 1
@@ -933,28 +936,62 @@ class Window(QMainWindow):
             self.source.setCurrentIndex(index); self.tabs.setCurrentIndex(0)
         else: QMessageBox.warning(self, "Unsupported connection", "This platform/connection combination is not supported.")
 
-    def capture_lab_evidence(self):
-        if self.busy or self.provisioning.busy or self.firewall_api.busy: return
-        choices = {}
-        if self.device and self.service: choices["Connected device: " + self.device.hostname] = (self.service, self.discovered, False)
+    def sessions(self):
+        """What is connected now: (title, service, snapshot, what shows a new reading, whether it is a router or firewall)."""
+        found = []
+        if self.device and self.service: found.append(("Connected device: " + self.device.hostname, self.service, self.device, self.discovered, False))
         if self.provisioning.snapshot and self.provisioning.service:
-            choices["Router / firewall: " + self.provisioning.snapshot.hostname] = (self.provisioning.service, self.provisioning.discovered, True)
-        if not choices:
-            QMessageBox.information(self, "Lab evidence", "Connect and discover a device first. Demo captures will be labeled simulated.")
-            return
-        choice, ok = QInputDialog.getItem(self, "Lab evidence", "Refresh and capture which connected session?", list(choices), 0, False)
-        if not ok: return
-        service, discovered, router = choices[choice]
+            found.append(("Router / firewall: " + self.provisioning.snapshot.hostname, self.provisioning.service, self.provisioning.snapshot, self.provisioning.discovered, True))
+        return found
+
+    def choose_session(self, title, question):
+        if self.busy or self.provisioning.busy or self.firewall_api.busy: return None
+        found = self.sessions()
+        if not found: QMessageBox.information(self, title, "Connect to a device first."); return None
+        if len(found) == 1: return found[0]
+        choice, ok = QInputDialog.getItem(self, title, question, [session[0] for session in found], 0, False)
+        return next(session for session in found if session[0] == choice) if ok else None
+
+    @staticmethod
+    def session_profile(service, snapshot, router):
+        """A saved device filled in from a session. It never holds a password."""
+        from .inventory import DeviceProfile
+        transport, options = service.transport, getattr(service.transport, "options", None)
+        profile = DeviceProfile(snapshot.hostname, service.driver.id if router else snapshot.driver_id, "", model=snapshot.model, firmware=getattr(snapshot, "version", ""))
+        if options: profile.host, profile.port, profile.username, profile.trust_file = options["host"], options["port"], options["username"], options.get("alt_key_file", "")
+        else: profile.host, profile.transport = getattr(transport, "port", ""), "Serial"
+        return profile
+
+    def save_connected_device(self):
+        session = self.choose_session("Save connected device", "Which connected device?")
+        if not session: return
+        _, service, snapshot, _, router = session
+        if service.transport.simulated:
+            QMessageBox.information(self, "Save connected device", "This is a simulated device, so there is no connection to save."); return
+        result = self.saved_devices.save_connected(self.session_profile(service, snapshot, router))
+        if result and result[1]: self.capture_session(session, result[0].id)
+
+    def capture_lab_evidence(self):
+        session = self.choose_session("Lab evidence", "Refresh and capture which connected session?")
+        if not session: return
+        _, service, snapshot, _, router = session
+        known = None if service.transport.simulated else self.saved_devices.inventory.known(self.session_profile(service, snapshot, router))
+        self.capture_session(session, known.id if known else "")
+
+    def capture_session(self, session, ident=""):
+        """Read the device again and keep everything it said. ident is the saved device it belongs to."""
+        _, service, _, discovered, router = session
         from .qualification import capture
         def operation():
             snapshot = service.discover() if router else service.discover_all()
             return snapshot, capture(self.store, snapshot, service.transport.simulated)
         def finished(result):
             snapshot, path = result
+            if ident: self.saved_devices.inventory.captured(ident, path); self.saved_devices.refresh()
             discovered(snapshot)
-            QMessageBox.information(self, "Evidence saved", "Discovery evidence saved to:\n" + str(path) + "\n\nProvisioning qualification remains pending. Review configuration secrets before sharing.")
+            QMessageBox.information(self, "Capture saved", "What the device reported was saved to:\n" + str(path) + "\n\nIt holds the full configuration, which can include passwords, so check it before sharing. It records what was read. It does not prove that changes work on this model.")
         if router: self.provisioning.run(operation, finished)
-        else: self.run("Refreshing lab evidence…", operation, finished)
+        else: self.run("Capturing the device…", operation, finished)
 
     def render_ports(self):
         selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.ports.selectedItems()}
