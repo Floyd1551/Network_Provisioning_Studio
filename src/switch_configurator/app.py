@@ -861,7 +861,7 @@ class Window(QMainWindow):
         known = {(n.name, n.port) for port in device.ports.values() for n in port.neighbors}
         macs = {a.mac for port in device.ports.values() for a in port.addresses or ()}
         read = any(port.addresses is not None or port.neighbors for port in device.ports.values())
-        self.chassis.setText((f"{len(known)} neighbors and {len(macs)} learned addresses found. " if read else "") + "Port positions are worked out from their names, so a socket with two names appears twice.")
+        self.chassis.setText((f"{len(known)} neighbor{'s' * (len(known) != 1)} and {len(macs)} learned address{'es' * (len(macs) != 1)} found. " if read else "") + "Port positions are worked out from their names, so a socket with two names appears twice.")
         self.inventory.setPlainText("\n\n".join(f"> {cmd}\n{output}" for cmd, output in device.evidence.items()))
         self.render_ports()
 

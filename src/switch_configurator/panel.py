@@ -99,6 +99,10 @@ class PortPanel(QListWidget):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setAccessibleName("Switch ports")
 
+    def clear(self):
+        self.sections = []  # the old headings must not be laid out over a half-filled list
+        super().clear()
+
     def show_panel(self, members):
         if self.members is None: self.anchor = None
         self.members, self.sections = members, []

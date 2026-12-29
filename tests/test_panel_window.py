@@ -6,6 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QAccessible
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from switch_configurator.app import STYLE, Window
@@ -115,6 +116,18 @@ class PanelWindowTests(unittest.TestCase):
             self.assertFalse(any(a.intersects(b) for i, a in enumerate(self.window.ports.rects) for b in self.window.ports.rects[:i]))
         self.window.view.setCurrentIndex(1)
         self.assertEqual([h[1] for h in self.window.ports.headings], ["Trunks", "VLAN 1", "VLAN 10", "VLAN 20", "VLAN 110"])
+
+    def test_grouped_views_can_be_rebuilt_with_a_port_selected(self):
+        # Screen readers make Qt lay the list out while it is still being filled.
+        self.connect(); errors = []
+        self.addCleanup(QAccessible.setActive, QAccessible.isActive()); QAccessible.setActive(True)
+        with patch("sys.excepthook", lambda *error: errors.append(error[1])):
+            for view in (1, 2, 1, 0):
+                self.window.view.setCurrentIndex(view); self.app.processEvents()
+                self.item(GI + "1").setSelected(True); self.app.processEvents()
+                self.window.render_ports(); self.app.processEvents()
+                self.assertEqual(self.chosen(), [1])
+        self.assertEqual(errors, [])
 
     def test_inspector_shows_what_is_connected(self):
         self.connect()
