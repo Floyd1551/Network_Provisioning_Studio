@@ -41,6 +41,10 @@ class Store:
 
     def remember(self, record):
         """Keep what was last read from a device, for the binder. It holds no configuration text."""
+        with self.db() as db: row = db.execute("SELECT data FROM records WHERE device=? AND model=?", (record["name"], record["model"])).fetchone()
+        old = json.loads(row[0]) if row else {}
+        # Another switch now has this name: a replacement. The old one's settings may still be needed.
+        if old.get("serials") and record.get("serials") and not set(old["serials"]) & set(record["serials"]): self.set_setting("former", ([old] + [r for r in self.setting("former", []) if r["serials"] != old["serials"]])[:20])
         with self.db() as db: db.execute("INSERT OR REPLACE INTO records VALUES (?,?,?,?)", (record["name"], record["model"], record["date"], json.dumps(record)))
 
     def records(self):

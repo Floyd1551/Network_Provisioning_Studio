@@ -2,7 +2,7 @@
 
 ## Health check
 
-Choose **Health check…** on the Device page. It looks for risky or wasteful settings on the connected switch and explains each one.
+Choose **Tools**, then **Health check…** on the Device page. It looks for risky or wasteful settings on the connected switch and explains each one.
 
 - It judges what was last read. The only extra question it asks a Cisco switch is `show vstack config`, which shows whether Smart Install is on.
 - Nothing is sent from the health check. **Stage this fix** adds the fix to your waiting changes. **Review and apply** then shows the exact commands, takes a backup and reads the result back. The fixes can be undone.

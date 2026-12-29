@@ -11,7 +11,7 @@ from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QTabWidget, QTextBrowser, QStackedWidget,
     QListWidget, QListWidgetItem, QAbstractItemView, QDialog, QDialogButtonBox,
-    QFormLayout, QCheckBox, QMessageBox, QInputDialog, QScrollArea)
+    QFormLayout, QCheckBox, QMenu, QMessageBox, QInputDialog, QScrollArea)
 from .bundles import member_of, next_number, summary, touched
 from .model import ChangeSet, PROFILES, natural_key, offered
 from .transport import DemoTransport, SerialTransport
@@ -36,6 +36,7 @@ from .dialogs import ReportDialog, ReviewDialog, SetupDialog
 from .health import check
 from .health_ui import HealthDialog
 from .first_setup import Answers, looks_new, supported
+from .replace import connected_serials, sources
 from .risks import risks
 from .undo import possible, reverse
 from .panel import FACE, JACK, NAME, PortPanel
@@ -209,7 +210,7 @@ class Window(QMainWindow):
         self.auto = AutoConnect(store.setting("ignored_ports", []))
         self.broker = LoginBroker(self, LoginBook(store))
         self.attempt = self.probe = self.polling = self.live_port = self.parked = self.identity = None
-        self.link_check = None
+        self.link_check = self.successor = None  # successor: (serial numbers or model, First-time setup answers) after replacing a switch
         self.reading = False
         self.standing = ("", "")
         self.ready_text = ""
@@ -284,8 +285,12 @@ class Window(QMainWindow):
         self.vlan_button = button("Create or rename VLAN…", self.create_vlan)
         self.setup_button = button("First-time setup…", self.first_setup)
         self.setup_button.setToolTip("Give a new or erased switch its name, address and login")
-        self.health_button = button("Health check…", self.check_health); self.health_button.setToolTip("Look for risky or wasteful settings, and stage the fixes you want")
-        for widget in (self.health_button, self.vlan_button, self.setup_button, self.wizard_button): toolbar.addWidget(widget)
+        self.tools_button = QPushButton("Tools"); tools = QMenu(self.tools_button); self.tools_button.setMenu(tools); tools.setToolTipsVisible(True)
+        def tool(title, action, tip): entry = tools.addAction(title); entry.triggered.connect(lambda _=False: action()); entry.setToolTip(tip); return entry
+        self.health_action = tool("Health check…", self.check_health, "Look for risky or wasteful settings, and stage the fixes you want")
+        self.test_action = tool("Find and test…", self.find_and_test, "Find a port or a device, and test ports, cables and SFP modules")
+        self.replace_action = tool("Replace a switch…", self.replace_switch, "Give this switch the ports, VLANs and bundles of another one")
+        for widget in (self.tools_button, self.vlan_button, self.setup_button, self.wizard_button): toolbar.addWidget(widget)
         work.addLayout(toolbar)
         self.ports = PortPanel()
         self.ports.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -300,7 +305,7 @@ class Window(QMainWindow):
         inspector.addWidget(self.details, 1)
         self.configure_button = button("Configure port…", self.configure, True)
         self.bundle_button = button("Bundle ports…", self.edit_bundle)
-        actions = QVBoxLayout(); actions.addWidget(self.configure_button); actions.addWidget(self.bundle_button); actions.addStretch(); inspector.addLayout(actions)
+        actions = QVBoxLayout(); actions.addWidget(self.configure_button); actions.addWidget(self.bundle_button); self.test_button = button("Test port…", self.find_and_test); actions.addWidget(self.test_button); actions.addStretch(); inspector.addLayout(actions)
         self.clear_button = button("Discard changes", self.clear_changes)
         self.preview_button = button("Review and apply…", self.preview_changes, True)
         self.undo_button = button("Undo last change…", lambda: self.undo_change(self.standing[1]))
@@ -316,6 +321,7 @@ class Window(QMainWindow):
         self.start_page = StartPage(); self.workspaces.addWidget(self.start_page)
         self.start_page.choose.clicked.connect(lambda: self.show_manual(True))
         self.start_page.manager.clicked.connect(lambda: os.startfile("devmgmt.msc"))
+        self.start_page.rescue.clicked.connect(self.rescue_switch)
         self.start_page.saved.clicked.connect(lambda: self.tabs.setCurrentWidget(self.saved_devices))
         self.rail.add(self.workspaces, "Device", "device", "The connected device and its ports")
         console = QWidget()
@@ -727,7 +733,7 @@ class Window(QMainWindow):
         self.terminal_button.setEnabled(not self.busy and self.source.currentData() is not None)
         self.refresh_button.setEnabled(self.service is not None and not self.busy)
         self.equipment.setEnabled(available)
-        for widget in (self.health_button, self.vlan_button, self.wizard_button): widget.setEnabled(available)
+        for widget in (self.tools_button, self.vlan_button, self.wizard_button): widget.setEnabled(available)
         for widget in (self.ports, self.view, self.search): widget.setEnabled(available or (self.device is not None and self.reading))
         self.configure_button.setEnabled(available and bool(self.ports.selectedItems()))
         self.preview_button.setEnabled(available and bool(self.changes))
@@ -737,6 +743,7 @@ class Window(QMainWindow):
         self.bundle_button.setText("Edit bundle…" if held else "Bundle ports…")
         self.bundle_button.setEnabled(available and (len(held) == 1 or not held and len(chosen) > 1))
         self.bundle_button.setToolTip("Change what this bundle carries, add or remove ports, or take it apart." if held else "Use several cables to the same device as one faster link that keeps working if one cable fails. Select two or more ports.")
+        self.test_button.setVisible(bool(chosen)); self.test_button.setEnabled(available)
         self.setup_button.setVisible(self.device is not None and supported(self.device) and self.live_or_simulated())
         self.setup_button.setEnabled(available and not self.changes)
         self.undo_button.setEnabled(available and self.standing[0] == "trial" and not self.changes and not possible(self.standing[1]))
@@ -1159,6 +1166,49 @@ class Window(QMainWindow):
             self.status.setText("Fixes staged. Choose Review and apply to see the exact commands.")
         self.run("Checking the switch…", lambda: service.health(device, self.standing[0] == "trial"), ready)
 
+    def find_and_test(self):
+        if self.busy or not self.device or isinstance(self.device, Equipment): return
+        from .port_tests_ui import PortTestDialog
+        chosen = self.selected_ports()
+        dialog = PortTestDialog(self.service, self.device, chosen[0] if chosen else "", self); dialog.said.connect(self.transcript.appendPlainText)
+        self.busy = True  # keeps the timers off the console while the dialog uses it
+        try: dialog.exec()
+        finally: self.busy = False; self.last_activity = time.monotonic(); self.update_controls()
+
+    def replace_switch(self):
+        if self.busy or not self.device or isinstance(self.device, Equipment): return
+        if self.changes: QMessageBox.information(self, "Replace a switch", "Apply or discard the staged changes first."); return
+        old = sources(self.store, self.device)
+        if not old: QMessageBox.information(self, "Replace a switch", "Connect to the old switch once, so that the app can read its settings. Then connect to the new one and choose this again. If the old switch no longer works, it must have been read by this version of the app or a later one."); return
+        from .replace_ui import ReplaceDialog
+        dialog = ReplaceDialog(self.device, old, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.changes: return
+        self.changes, r = dialog.changes, dialog.record; more = r.get("basics") or {}
+        self.successor = (connected_serials(self.device) or self.device.model, Answers(r["name"], "", "", r["address"], more.get("gateway", ""), more.get("vlan", 1)))
+        self.tabs.setCurrentIndex(0); self.render_ports()
+        self.status.setText(f"The settings of {r['name']} are staged. Choose Review and apply, then First-time setup for the name, address and login.")
+
+    def rescue_switch(self):
+        if self.busy or self.provisioning.on_console: return
+        from .rescue_ui import RescueDialog
+        self.stop_probe()
+        ports = [(f"{p.device} — {p.description}", p.device) for p in self.auto.ports.values()]
+        if self.allow_simulation: ports.append(("Simulated switch • test fixture", None))
+        if not ports: QMessageBox.information(self, "Rescue a locked switch", "Plug in the console cable first."); return
+        def transport(port):
+            made = SerialTransport(port or "Simulated", 9600, timeout=30)
+            if port is None:
+                from .rescue_demo import LockedSwitch
+                made.serial, made.boot_quiet = LockedSwitch(), 0.2
+            return made
+        if self.service: self.disconnected("The session was closed for the rescue.")
+        dialog = RescueDialog(ports, transport, self); dialog.port.setCurrentIndex(max(0, dialog.port.findData(self.source.currentData())))
+        self.busy = True
+        try: dialog.exec()
+        finally: self.busy = False; self.update_controls()
+        if dialog.connect_to: self.auto.release(dialog.connect_to); self.begin_attempt(dialog.connect_to, self.new_transport(dialog.connect_to, 9600), "auto", False)
+        elif dialog.port.currentData(): self.auto.hold(dialog.port.currentData()); self.show_start()
+
     def create_vlan(self):
         number, ok = QInputDialog.getInt(self, "VLAN", "VLAN ID", 40, 1, 4094)
         if not ok: return
@@ -1211,7 +1261,7 @@ class Window(QMainWindow):
 
     def first_setup(self, last=None):
         if self.busy or not self.device or self.changes: return
-        dialog = SetupDialog(self.device, last if isinstance(last, Answers) else None, self)
+        dialog = SetupDialog(self.device, last if isinstance(last, Answers) else self.successor[1] if self.successor and self.successor[0] == (connected_serials(self.device) or self.device.model) else None, self)
         if dialog.exec() != QDialog.DialogCode.Accepted: return
         answers, service = dialog.answers(), self.service
         def plan():

@@ -365,6 +365,20 @@ class SerialTransport:
         if self.serial: self.serial.close()
 
 
+def number_of(name): return int(name.rsplit("/", 1)[1]) + (24 if name.startswith("Ten") else 0)
+
+
+def demo_optics(light):
+    """Laid out as on a Catalyst 9000."""
+    out = "mA: milliamperes, dBm: decibels (milliwatts), NA or N/A: not applicable.\n++ : high alarm, +  : high warning, -  : low warning, -- : low alarm.\nA2D readouts (if they differ), are reported in parentheses.\n"
+    for title, unit, values, limits in (("Temperature", "Celsius", (31.2, 30.6, 33.0, 32.4), "75.0       70.0        0.0       -5.0"), ("Voltage", "Volts", (3.3,) * 4, "3.63       3.46       3.13       2.97"), ("Current", "milliamperes", (6.7, 6.9, 7.1, 6.8), "12.0       11.5        4.0        3.0"),
+                                        ("Transmit Power", "dBm", (-2.3, -2.2, -2.6, -2.4), "1.7       -1.3       -7.3      -11.3"), ("Receive Power", "dBm", light, "2.0       -1.0       -9.9      -13.9")):
+        out += f"\n{'Optical' if 'Power' in title else '':>24}          High Alarm  High Warn  Low Warn   Low Alarm\n             {title}        Threshold   Threshold  Threshold  Threshold\nPort         ({unit})          ({unit})   ({unit})  ({unit})  ({unit})\n---------    -----------------  ----------  ---------  ---------  ---------\n"
+        low, warn = float(limits.split()[3]), float(limits.split()[2])
+        out += "\n".join(f"Te1/1/{i}      {v}{' --' if v < low else ' -' if v < warn else ''}             {limits}" for i, v in enumerate(values, 1)) + "\n"
+    return out
+
+
 class DemoTransport:
     simulated = True
 
@@ -373,8 +387,9 @@ class DemoTransport:
         self.ports, self.host = {}, "Switch" if new else "LAB-ACCESS-01"
         self.saved, self.domain, self.addresses, self.gateway, self.users, self.lines, self.keys, self.crypto = "", "", {}, "", {}, [], False, True
         self.vlans = {1: "default"} if new else {1: "default", 10: "STAFF", 20: "VOICE", 30: "SECURITY", 99: "MANAGEMENT"}
-        self.context, self.bundles = None, {}
+        self.context, self.bundles, self.console = None, {}, []
         self.web, self.vstack, self.scramble = not new, None, False  # vstack None: this model does not have Smart Install
+        self.reads, self.light = 0, (-40.0, -2.4, -10.6, -2.1)  # what the four SFP modules receive
         for number in range(1, 29):
             name = ("GigabitEthernet1/0/" + str(number)) if number <= 24 else ("TenGigabitEthernet1/1/" + str(number - 24))
             p = Port(name)
@@ -406,7 +421,7 @@ class DemoTransport:
             lines += [f"interface Port-channel{number}"] + [" " + field_command(k, port.config[k]) for k in ("mode", "access_vlan", "native_vlan", "allowed_vlans") if port.config[k] != "dynamic auto"] + ["!"]
         for name, address in self.addresses.items(): lines += ["interface " + name, " " + address, "!"]
         if self.gateway: lines.append(self.gateway)
-        return "\n".join(lines + ["line con 0", "line vty 0 4"] + self.lines + ["line vty 5 15"] + self.lines + ["end"])
+        return "\n".join(lines + ["line con 0"] + self.console + ["line vty 0 4"] + self.lines + ["line vty 5 15"] + self.lines + ["end"])
 
     @staticmethod
     def lines_of(port): return [field_command(k, v) for k, v in port.config.items() if v not in ("default", "dynamic auto")]
@@ -432,7 +447,7 @@ class DemoTransport:
             for i, (name, port) in enumerate(self.ports.items()):
                 c = port.config
                 state = "disabled" if not c["enabled"] else ("err-disabled" if i == 14 else "notconnect" if i % 5 == 4 else "connected")
-                result.append(f"{name} {c['description'] or ' '} {state} {'trunk' if c['mode'] == 'trunk' else c['access_vlan']} a-full a-1000 10/100/1000BaseTX")
+                result.append(f"{name} {c['description'] or ' '} {state} {'trunk' if c['mode'] == 'trunk' else c['access_vlan']} a-full a-1000 {'SFP-10GBase-SR' if number_of(name) > 24 else '10/100/1000BaseTX'}")
             for number, port in sorted(self.bundles.items()):
                 up = any(p.metadata.get("bundle") == number and p.config["enabled"] for p in self.ports.values())
                 result.append(f"Po{number}  {'connected' if up else 'notconnect'} {'trunk' if port.config['mode'] == 'trunk' else port.config['access_vlan']} a-full a-1000")
@@ -451,7 +466,19 @@ class DemoTransport:
             up = [line.split()[0] for line in self.command("show interfaces status").splitlines() if " connected " in line]
             access = [f"  {self.ports[n].config['access_vlan']}    00aa.bb00.{i:04x}    DYNAMIC     {n}" for i, n in enumerate(up) if not n.startswith("Ten")]
             return "\n".join(access + [f"  10    00cc.dd00.{i:04x}    DYNAMIC     Te1/1/1" for i in range(40)])
-        if command == "show inventory": return 'NAME: "Switch 1", DESCR: "Demo Catalyst 9300"\nPID: C9300-24P, VID: V01, SN: SIMULATED'
+        if command == "show inventory": return 'NAME: "Switch 1", DESCR: "Demo Catalyst 9300"\nPID: C9300-24P, VID: V01, SN: SIMULATED\n' + "\n".join(f'NAME: "Te1/1/{i}", DESCR: "SFP-10GBase-SR"\nPID: SFP-10G-SR , VID: V03, SN: SFP{i}000' for i in range(1, 5))
+        if command == "show interfaces transceiver detail": return demo_optics(self.light)
+        if m := re.fullmatch(r"show interfaces (\S+)", command):
+            if m[1] not in self.ports: return "% Invalid input detected at '^' marker."
+            self.reads += 1; bad = 40 + 12 * self.reads if m[1].endswith("1/0/7") else 0
+            return f"{m[1]} is up, line protocol is up (connected)\n  Full-duplex, 1000Mb/s, media type is 10/100/1000BaseTX\n  Total output drops: 0\n     {90000 + 500 * self.reads} packets input, 78283238 bytes, 0 no buffer\n     0 runts, 0 giants, 0 throttles\n     {bad} input errors, {bad} CRC, 0 frame, 0 overrun, 0 ignored\n     285811 packets output, 27449284 bytes, 0 underruns\n     0 babbles, 0 late collision, 0 deferred"
+        if m := re.fullmatch(r"(test|show) cable-diagnostics tdr interface (\S+)", command):
+            if m[1] == "test": return f"TDR test started on interface {m[2]}\nA TDR test can take a few seconds to run on an interface\nUse 'show cable-diagnostics tdr' to read the TDR results."
+            ends = {"6": ["Normal", "Open", "Normal", "Normal"], "10": ["Open"] * 4}.get(m[2].rsplit("/", 1)[1], ["Normal"] * 4)
+            return "TDR test last run on: March 01 00:04:08\n\nInterface Speed Local pair Pair length        Remote pair Pair status\n--------- ----- ---------- ------------------ ----------- --------------------\n" + "\n".join(f"{'Gi1/0/' + m[2].rsplit('/', 1)[1] + '   1000M' if i == 0 else '               '} Pair {p}     {12 if s == 'Open' else 0}    +/- 1  meters {'N/A   ' if s == 'Open' else 'Pair ' + p}      {s}" for i, (p, s) in enumerate(zip("ABCD", ends)))
+        if m := re.fullmatch(r"show mac address-table address (\S+)", command): return "\n".join(line for line in DemoTransport.command(self, "show mac address-table").splitlines() if m[1] in line)
+        if m := re.fullmatch(r"show ip arp (\S+)", command): return "Protocol  Address          Age (min)  Hardware Addr   Type   Interface\n" + ("Internet  10.0.10.77              4   00aa.bb00.0003  ARPA   Vlan10" if m[1] == "10.0.10.77" else "")
+        if re.fullmatch(r"enable secret \S+", command): return ""
         if command == "show switch": return "Switch# Role Mac Address Priority Version State\n*1 Active 0000.0000.0001 15 V01 Ready"
         if command == "write memory": self.saved = self.running(); return "Building configuration...\n[OK]"
         if command == "show vstack config" and self.vstack is not None: return f" Role: Client (SmartInstall {'enabled' if self.vstack else 'disabled'})\n Vstack Director IP address: 0.0.0.0"
@@ -468,7 +495,7 @@ class DemoTransport:
         if command == "ip ssh version 2" and self.crypto: return ""
         if re.fullmatch(r"line (?:vty|con) [\d ]+", command): self.context = ("line", command); return ""
         if self.context and self.context[0] == "line" and command in ("login local", "transport input ssh"):
-            if "vty" in self.context[1]: self.lines.append(" " + command)
+            if " " + command not in (lines := self.lines if "vty" in self.context[1] else self.console): lines.append(" " + command)
             return ""
         if m := re.fullmatch(r"interface (Vlan\d+)", command): self.context = ("svi", m[1]); return ""
         if self.context and self.context[0] == "svi" and command.startswith(("ip address ", "no shutdown")):

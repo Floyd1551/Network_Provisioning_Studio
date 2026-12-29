@@ -128,8 +128,8 @@ class StartPage(QWidget):
         self.text = QLabel(); self.text.setObjectName("muted"); self.text.setTextFormat(Qt.TextFormat.PlainText); self.text.setWordWrap(True); self.text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text.setFixedWidth(460); self.text.setMinimumHeight(40); column.addWidget(self.text, 0, Qt.AlignmentFlag.AlignHCenter)
         row = QHBoxLayout(); row.addStretch()
-        self.choose = QPushButton("Choose a port myself"); self.saved = QPushButton("Open a saved device"); self.manager = QPushButton("Open Device Manager"); self.manager.setObjectName("primary"); self.manager.hide()
-        row.addWidget(self.manager); row.addWidget(self.choose); row.addWidget(self.saved); row.addStretch()
+        self.choose = QPushButton("Choose a port myself"); self.saved = QPushButton("Open a saved device"); self.rescue = QPushButton("Rescue a locked switch…"); self.rescue.setToolTip("For a used Cisco switch with a password nobody knows"); self.manager = QPushButton("Open Device Manager"); self.manager.setObjectName("primary"); self.manager.hide()
+        row.addWidget(self.manager); row.addWidget(self.choose); row.addWidget(self.saved); row.addWidget(self.rescue); row.addStretch()
         column.addSpacing(8); column.addLayout(row); column.addStretch(3)
 
     def say(self, title, text, inserted=False, driver=False):

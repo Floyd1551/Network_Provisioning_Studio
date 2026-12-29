@@ -5,6 +5,7 @@ It is built from what was last read, so it can be made without being connected. 
 from datetime import datetime, timezone
 from html import escape
 import re
+from .replace import basics
 from .changelog import describe
 from .panel_layout import layout, short
 from .port_errors import explain
@@ -38,7 +39,8 @@ def record(device, findings=()):
             "ports": [{"name": n, "status": p.status, "vlan": p.vlan, "speed": p.speed, "watts": p.watts, "config": p.config, "stopped": p.metadata.get("stopped", ""),
                        "neighbors": [[x.name, x.port] for x in p.neighbors], "devices": None if p.addresses is None else len({a.mac for a in p.addresses})} for n, p in ports.items()],
             "vlans": {str(k): v for k, v in (getattr(device, "vlans", None) or {}).items()} if ports else {},
-            "bundles": [{"name": b.name, "ports": b.ports, "status": b.status, "config": b.config} for b in getattr(device, "bundles", {}).values()],
+            "bundles": [{"name": b.name, "ports": b.ports, "status": b.status, "config": b.config, "protocol": b.protocol} for b in getattr(device, "bundles", {}).values()],
+            "basics": basics(getattr(device, "running", "") or "") if ports else None,
             "findings": [[f.level, f.title, f.why, "" if f.fixable else f.how] for f in findings]}
 
 

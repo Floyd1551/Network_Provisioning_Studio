@@ -32,7 +32,7 @@ class LoginDialog(QDialog):
         self.name = QLineEdit(remember); self.name.setPlaceholderText("Name, such as Home lab")
         self.name.setEnabled(bool(remember)); self.remember.setChecked(bool(remember)); self.remember.toggled.connect(self.name.setEnabled)
         row = QHBoxLayout(); row.addWidget(self.remember); row.addWidget(self.name, 1); layout.addLayout(row)
-        note = QLabel("Saved in Windows Credential Manager. Nothing is sent until you choose Log in."); note.setObjectName("muted"); note.setWordWrap(True); layout.addWidget(note)
+        note = QLabel("Saved in Windows Credential Manager. Nothing is sent until you choose Log in." + (" If nobody knows the login of a used Cisco switch, cancel and choose Rescue a locked switch." if request.error else "")); note.setObjectName("muted"); note.setWordWrap(True); layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         go = buttons.addButton("Log in", QDialogButtonBox.ButtonRole.AcceptRole); go.setObjectName("primary"); go.setDefault(True)
         go.clicked.connect(self.accept); buttons.rejected.connect(self.reject); layout.addWidget(buttons)

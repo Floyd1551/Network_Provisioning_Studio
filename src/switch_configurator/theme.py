@@ -78,6 +78,8 @@ QGroupBox::title {{ subcontrol-origin:margin; left:12px; color:{MUTED}; }}
 QCheckBox {{ spacing:8px; }}
 QCheckBox::indicator, QListWidget::indicator {{ width:14px; height:14px; border:1px solid {MUTED}; border-radius:3px; background:{FIELD}; }}
 QCheckBox::indicator:checked, QListWidget::indicator:checked {{ background:{CABLE}; border-color:{CABLE}; }}
+QRadioButton::indicator {{ width:14px; height:14px; border:1px solid {MUTED}; border-radius:8px; background:{FIELD}; }}
+QRadioButton::indicator:checked {{ background:{CABLE}; border-color:{CABLE}; }}
 QCheckBox::indicator:disabled {{ border-color:{LINE}; }}
 QProgressBar {{ background:{RAISED}; border:none; border-radius:2px; }}
 QProgressBar::chunk {{ background:{CABLE}; }}
