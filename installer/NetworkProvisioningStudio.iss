@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.0rc7"
+  #define AppVersion "1.0.0rc8"
 #endif
 #define AppName "Network Provisioning Studio"
 #define AppExe "NetworkProvisioningStudio.exe"
