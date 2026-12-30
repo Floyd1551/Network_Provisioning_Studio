@@ -2,7 +2,7 @@
 
 This guide takes you from a console cable to a working, saved change. You do not need to know any commands. The numbers in the text match the pink circles in each picture.
 
-The pictures come from version 1.0 RC8 connected to a simulated switch. Your device will show its own name, ports and colors.
+The pictures come from version 1.0 RC7 connected to a simulated switch. Your device will show its own name, ports and colors.
 
 **Before you use this on real equipment:** this is a pre-release. Use a device that nobody depends on, get permission if it is not yours, and keep a copy of its configuration outside the app.
 
