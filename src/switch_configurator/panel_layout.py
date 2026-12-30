@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import re
 from .model import natural_key
 
-SHORT = (("XGigabitEthernet", "XGE"), ("Ten-GigabitEthernet", "XGE"), ("Twenty-FiveGigE", "WGE"), ("FortyGigE", "FGE"), ("TenGigabitEthernet", "Te"), ("TwoGigabitEthernet", "Tw"), ("FortyGigabitEthernet", "Fo"), ("ten-gigabitEthernet ", "Te"),
+SHORT = (("10GigabitEthernet", "10G"), ("2.5GigabitEthernet", "2.5G"), ("XGigabitEthernet", "XGE"), ("Ten-GigabitEthernet", "XGE"), ("Twenty-FiveGigE", "WGE"), ("FortyGigE", "FGE"), ("TenGigabitEthernet", "Te"), ("TwoGigabitEthernet", "Tw"), ("FortyGigabitEthernet", "Fo"), ("ten-gigabitEthernet ", "Te"),
          ("gigabitEthernet ", "Gi"), ("fastEthernet ", "Fa"), ("GigabitEthernet", "Gi"), ("FastEthernet", "Fa"), ("HundredGigE", "Hu"),
          ("Ethernet", "Eth"), ("ethernet", "Eth"))
 STANDARD = {8, 12, 16, 24, 32, 36, 48, 64}
@@ -42,7 +42,7 @@ def short(name):
 
 def locate(name, driver, fixed):
     """Return (family, unit, module, number, lane, kind), or None when the name has no known shape."""
-    match = re.fullmatch(r"([A-Za-z-]*?)\s*(\d+(?:[/:]\d+)*)", name)
+    match = re.fullmatch(r"((?:(?:10|2\.5)(?=G))?[A-Za-z-]*?)\s*(\d+(?:[/:]\d+)*)", name)
     if not match: return None
     family, n = match[1], [int(v) for v in re.split("[/:]", match[2])]
     if driver == "arista_eos":

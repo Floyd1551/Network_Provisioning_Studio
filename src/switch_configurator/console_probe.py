@@ -20,10 +20,20 @@ class Detected:
     prompted: bool
 
 
+def erase(text):
+    """Carry out backspaces. PLANET switches rub out and retype each command, and rub out their page marker."""
+    if "\b" not in text: return text
+    kept = []
+    for char in text:
+        if char != "\b": kept.append(char)
+        elif kept and kept[-1] != "\n": kept.pop()
+    return "".join(kept)
+
+
 def clean(text):
     # Huawei prints a space and steps back over it; ProCurve starts a new line with ESC E.
     text = re.sub(r" \x1b\[1D", "", text).replace("\x1bE", "\n")
-    return re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[=>78Z])", "", text).replace("\r", "").replace("\x07", "")
+    return erase(re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[=>78Z])", "", text).replace("\r", "").replace("\x07", ""))
 
 
 def readable(data):

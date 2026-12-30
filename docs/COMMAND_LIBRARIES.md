@@ -44,6 +44,7 @@ Some brands write `vlan 10` and then `untagged 1-12`, instead of naming the VLAN
 | `unlisted = true` | Ports with default settings are missing from the configuration, so take the port list from the status table. |
 | `trunk_edits = false` | Show trunk ports but do not let them be edited. |
 | `default_mode` | The mode to assume when a port does not state one. `dynamic auto` means "not known"; the user must then choose. |
+| `other_state` | The state to use when the status column holds none of the words in `[switch.states]`, such as a speed. |
 | `address_row` | Pattern for one learned address. Needed where ports are plain numbers. |
 | `neighbor_table = "ruled"` | The neighbor table has a line of dashes marking its columns. |
 | `leave_access`, `leave_trunk` | Commands to send before a port changes mode. |
@@ -93,6 +94,7 @@ A `[switch.save]` section adds **Write to memory**. Give it `confirmed`, `check`
 | Huawei S-series, VRP 5 | Yes | Yes |
 | Ruckus / Brocade FastIron | Yes | From 08.0.80. Older versions are view only |
 | Cisco Small Business (300, 350, 500, 550, CBS) | Yes | Yes. Firmware 1.x and 2.x follow different rules |
+| PLANET GS-5220 series | Yes | Yes |
 
 **Current equipment libraries**
 

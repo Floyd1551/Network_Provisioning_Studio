@@ -18,6 +18,7 @@ Core editing means port description, administrative enable/disable, access/trunk
 | Huawei | S-series on VRP 5 (command library) | Core; PoE; speed and duplex; PortFast | Hybrid, routed and Eth-Trunk ports are read-only; CloudEngine is not covered |
 | Ruckus / Brocade | FastIron (command library) | Core; PoE; speed and duplex; PortFast; BPDU Guard | Before 08.0.80, trunk ports are read-only |
 | Cisco Small Business | 300, 350, 500, 550 and CBS (command library) | Core; PoE; speed and duplex; PortFast; BPDU Guard | On firmware 1.x, allowed VLANs must leave out the native VLAN |
+| PLANET | GS-5220 series (command library) | Core; speed; duplex; PortFast; BPDU Guard | Hybrid and link-aggregation ports are read-only; PoE is not covered; other PLANET families are not covered |
 | Cisco (additional) | Standalone NX-OS Nexus | Core; speed; duplex; voice VLAN; PortFast; BPDU Guard | ACI mode is unsupported; device-specific reserved VLANs still apply |
 
 - PoE can be edited only on ports that the switch itself lists in its PoE table. If the table is missing or is not recognized, PoE is not offered.
@@ -56,6 +57,7 @@ Before using a particular model operationally, validate discovery, generated com
 - [Arista EOS CLI](https://www.arista.com/en/um-eos/eos-command-line-interface-cli) and [spanning tree](https://www.arista.com/en/um-eos/eos-spanning-tree-protocol).
 - [Aruba AOS-CX 6100 fundamentals](https://www.arubanetworks.com/techdocs/AOS-CX/10.06/PDF/6100/Fundamentals%206100.pdf).
 - [Junos display-set](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-pipe-display-set.html), [configuration modes](https://www.juniper.net/documentation/us/en/software/junos/cli/topics/topic-map/modifying-configuration.html) and [commit workflow](https://www.juniper.net/documentation/us/en/software/junos/cli/topics/topic-map/junos-configuration-commit.html).
+- [PLANET GS-5220 command guide](https://planet.com.tw/storage/products/47783/EM-GS-5220%20series%20Command%20Guide_add_GS-5220%20Ultra%20PoE%20%26%20PoE%20Series_v1.7.pdf) and, for trunks, [Microchip port VLAN configuration](https://onlinedocs.microchip.com/oxy/GUID-0E80C6A3-9BB0-4A8B-8AEB-8D56C51607B4-en-US-2/GUID-A29DC401-DB0F-4014-8D53-FD2409E9834A.html).
 - [Extreme Switch Engine command reference](https://documentation.extremenetworks.com/switchengine_commands_32.7.1/downloads/SwitchEngine_Command_Reference_32.7.1.pdf).
 - [Dell SmartFabric OS10 user guide](https://dl.dell.com/manuals/common/SmartFabricOS-10-5-0-UG-en-us.pdf).
 - [TP-Link switching CLI differences](https://www.tp-link.com/us/configuration-guides/q_a_ethernet_switching/) and [system commands](https://www.tp-link.com/us/configuration-guides/managing_system/).

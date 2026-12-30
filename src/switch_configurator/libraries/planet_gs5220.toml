@@ -1,0 +1,88 @@
+# PLANET GS-5220 series managed switches. Reading is based on a capture from a GS-5220-16S8C with firmware 1.366;
+# changes follow PLANET's GS-5220 command guide. That guide leaves out the trunk commands, so those follow
+# Microchip's guide for the same command line.
+id = "planet_gs5220"
+label = "PLANET GS-5220"
+kind = "switch"
+prompt = "hash"
+identify = "show version"
+fingerprint = '(?im)^\s*Product\s*:\s*PLANET\s*GS-5220'
+model = '(?im)^\s*Product\s*:\s*PLANET\s*(GS-5220\S*)'
+version = '(?m)^\s*Software Version\s*:\s*(\S+)'
+setup = ["terminal length 0", "terminal width 0"]
+error = '(?m)^\s*%\s*(?!Saving \d)\S'
+persistence = "Changes take effect now. A reboot undoes them until they are written to memory."
+
+[switch]
+running = "show running-config"
+status = "show interface * status"
+vlans = "show vlan"
+neighbors = ["show lldp neighbors"]
+addresses = ["show mac address-table"]
+hostname = '(?m)^hostname (\S+)'
+hostname_optional = true
+ports = '(?:10|2\.5)?GigabitEthernet \d+/\d+'
+default_mode = "access"
+default_allowed = "all"
+status_row = '^\s*(?P<port>(?:10|2\.5)?GigabitEthernet \d+/\d+)\s+(?:enabled|disabled)\s.*?\s(?P<status>Down|(?P<speed>Up|\d[\d.]*[MG](?:[fh]dx)?))\s*$'
+other_state = "connected"  # a port that is up shows its speed instead of a word
+vlan_row = '^\s*(?P<id>\d+)\s+(?P<name>\S+)'
+group_name = "llag{}"
+address_row = '^\s*Dynamic\s+(?P<vlan>\d+)\s+(?P<mac>[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+(?P<port>\S+(?: \d+/\d+)?)\s*$'
+
+[switch.states]
+Down = "notconnect"
+
+[switch.read]
+description = 'description (.+)'
+disabled = 'shutdown'
+access = 'switchport mode access'
+trunk = 'switchport mode trunk'
+access_vlan = 'switchport access vlan (\d+)'
+native_vlan = 'switchport trunk native vlan (\d+)'
+only = 'switchport trunk allowed vlan ([\d,-]+|all|none)'
+allow = 'switchport trunk allowed vlan add ([\d,-]+)'
+disallow = 'switchport trunk allowed vlan remove ([\d,-]+)'
+group = 'aggregation group (\d+).*'
+readonly = ['switchport mode (?!access$|trunk$).*', 'switchport trunk vlan tag native', 'switchport forbidden .*', 'switchport vlan .*', 'switchport voice vlan mode (?!disable$).*']
+
+[switch.write]
+begin = ["configure terminal"]
+end = ["end"]
+vlan = ["vlan {id}", "name {name}", "exit"]
+port = ["interface {port}"]
+leave_port = ["exit"]
+description = ["description {value}"]
+no_description = ["no description"]
+enable = ["no shutdown"]
+disable = ["shutdown"]
+access = ["switchport mode access"]
+access_vlan = ["switchport access vlan {value}"]
+trunk = ["switchport mode trunk"]
+native_vlan = ["switchport trunk native vlan {value}"]
+allow_add = ["switchport trunk allowed vlan add {value}"]
+allow_remove = ["switchport trunk allowed vlan remove {value}"]
+
+[switch.settings.speed]
+default = "auto"
+read = { 10 = 'speed 10', 100 = 'speed 100', 1000 = 'speed 1000' }
+write = { auto = ["speed auto"], 10 = ["speed 10"], 100 = ["speed 100"], 1000 = ["speed 1000"] }
+
+[switch.settings.duplex]
+default = "auto"
+read = { full = 'duplex full', half = 'duplex half' }
+write = { auto = ["duplex auto"], full = ["duplex full"], half = ["duplex half"] }
+
+[switch.settings.bpduguard]
+default = "disabled"
+read = { enabled = 'spanning-tree bpdu-guard' }
+write = { enabled = ["spanning-tree bpdu-guard"], disabled = ["no spanning-tree bpdu-guard"] }
+
+[switch.settings.portfast]
+default = "disabled"
+read = { enabled = 'spanning-tree edge' }
+write = { enabled = ["spanning-tree edge"], disabled = ["no spanning-tree edge"] }
+
+[switch.save]
+command = "copy running-config startup-config"
+confirmed = '% Saving \d+ bytes to flash:startup-config'

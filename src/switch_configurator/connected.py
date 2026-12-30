@@ -7,7 +7,7 @@ MAC = re.compile(r"(?<![\w.:-])(?:[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}|[0-9A-Fa
 ERROR = re.compile(r"(?im)^\s*(?:%(?![A-Z0-9_]+-\d-)|error\b|invalid|unknown command|syntax error|unrecognized|.*\b(?:cdp|lldp) is (?:not enabled|disabled))")
 FIELDS = {"device id": "name", "system name": "name", "chassis id": "chassis", "port id": "port", "platform": "platform",
           "system description": "platform", "ip address": "address", "ip": "address", "ipv4 address": "address",
-          "management address": "address", "management address value": "address", "local intf": "local", "local port id": "local", "local port": "local",
+          "management address": "address", "management address value": "address", "local intf": "local", "local interface": "local", "local port id": "local", "local port": "local",
           "system capabilities": "abilities", "enabled capabilities": "abilities", "capabilities": "abilities"}
 EMPTY = {"", "-", "--", "n/a", "null", "not advertised", "- not advertised", "not received"}
 
@@ -83,7 +83,7 @@ def detail_records(text, lookup):
         key = re.sub(r"\s*\([^()]*\)$", "", key.strip())
         name = FIELDS.get(key.lower()) if colon else None
         if not name: continue
-        if key.lower() == "local port": local = lookup.port(value) or "?"; start(local); continue
+        if key.lower() in ("local port", "local interface"): local = lookup.port(value) or "?"; start(local); continue
         if key.strip().lower() == "device id" or (name == "chassis" and "chassis" in record): start(local)
         value = value_of(value)
         if name == "platform" and (told := re.search(r", +Capabilities: *(.+)", value)): record.setdefault("abilities", told[1].strip())

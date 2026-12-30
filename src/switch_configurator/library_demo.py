@@ -451,6 +451,61 @@ class SmallBusinessDemo(SwitchDemo):
         else: return self.errors
 
 
+class PlanetDemo(SwitchDemo):
+    """Shaped like a capture from a GS-5220-16S8C."""
+    host, errors = "LAB-PLANET", "          ^\n% Invalid word detected at '^' marker."
+    slots = {"speed": (r"speed 10{1,3}", "speed auto"), "duplex": ("duplex (?:full|half)", "duplex auto"), "guard": ("spanning-tree bpdu-guard", "no spanning-tree bpdu-guard"), "edge": ("spanning-tree edge", "no spanning-tree edge")}
+    names = [f"GigabitEthernet 1/{n}" for n in range(1, 25)]
+    uplinks = tuple(f"GigabitEthernet 1/{n}" for n in range(21, 25))
+
+    def __init__(self):
+        super().__init__()
+        self.vlans[1] = "default"
+        for n, p in self.ports.items(): p.pop("power", None); p.update(up=n in (self.names[0], self.names[1], self.uplinks[0]), mode="trunk" if n in self.uplinks else "access", native=1, allowed={1, 10, 20} if n in self.uplinks else vlan_set("all"))
+
+    def running(self):
+        lines = ["hostname " + self.host, "username admin privilege 15 password encrypted U0lNVUxBVEVE", "!"]
+        for v, name in sorted(self.vlans.items()): lines += [f"vlan {v}"] + ([" name " + name] if v != 1 else []) + ["!"]
+        lines += ["spanning-tree mode rstp", "voice vlan oui 00-03-6B description Cisco phones", "!"]
+        for i, (n, p) in enumerate(self.ports.items()):
+            lines += ["interface " + n] + ([f" switchport access vlan {p['untagged']}"] if p["mode"] == "access" and p["untagged"] != 1 else []) + ([f" switchport trunk native vlan {p['native']}"] if p["native"] != 1 else [])
+            if len(p["allowed"]) < 4094: lines.append(" switchport trunk allowed vlan " + compact(p["allowed"]) + (",4095" if 4094 in p["allowed"] else ""))
+            lines += ([" switchport mode trunk"] if p["mode"] == "trunk" else []) + ([" shutdown"] if p["shut"] else []) + self.lines(p) + [" lldp cdp-aware  "] + ([" media-type rj45"] if i < 8 else [])
+            lines += ([" description " + p["description"]] if p["description"] else []) + ([" aggregation group 1"] if n == self.names[-1] else []) + ["!"]
+        return "\n".join(["Building configuration..."] + lines + ["interface vlan 1", " ip address 192.0.2.4 255.255.255.0", "!", "spanning-tree aggregation", " spanning-tree link-type point-to-point", "!", "line console 0", "!", "end"])
+
+    def show(self, command):
+        if command == "show version": return ("\nMAC Address      : 00-30-4f-00-00-01\nSystem Contact   : \nSystem Name      : " + self.host + "\nSystem Uptime    : 16:34:00\n\nActive Image\n------------\nImage            :  (primary)\n"
+            "Version          : 1.366180531\n\nAlternate Image\n---------------\nVersion          : 1.342c160707\n\nProduct          : PLANETGS-5220-16S8C Managed Switch\nSoftware Version : 1.366180531\nBuild Date       : 2018-05-31T10:42:51+08:00\n")
+        if command == "show running-config": return self.running()
+        if command in ("terminal length 0", "terminal width 0"): return ""
+        if command == "show interface * status":
+            return "Interface              Mode     Speed & Duplex  Max Frame  Excessive  Link\n---------------------- -------  --------------- ---------  ---------  --------\n" + "\n".join(
+                f"{n:<22} {'disabled' if p['shut'] else 'enabled '} Auto            10056      Discard    {'1Gfdx' if p['up'] and not p['shut'] else 'Down'}" for n, p in self.ports.items())
+        if command == "show vlan": return "VLAN  Name                              Interfaces\n----  --------------------------------  ----------\n" + "\n".join(f"{v:<5} {name:<33} Gi 1/1-24" for v, name in sorted(self.vlans.items()))
+        if command == "show lldp neighbors": return "Local Interface    : GigabitEthernet 1/2\nChassis ID         : 00-24-38-A5-5F-00\nPort ID            : eth0\nPort Description   : \nSystem Name        : AP-LOBBY\nSystem Capabilities : Bridge(+), WLAN Access Point(+)\nManagement Address : 192.0.2.10 (IPv4)\n"
+        if command == "show mac address-table": return "Type    VID  MAC Address        Ports\nStatic  1    01:00:0c:cc:cc:cc   CPU\nDynamic 10   00:aa:bb:00:00:01   GigabitEthernet 1/1\nDynamic 1    00:aa:bb:00:00:02   GigabitEthernet 1/21"
+
+    def change(self, command):
+        if m := re.fullmatch(r"interface (.+)", command):
+            if m[1] not in self.ports: return self.errors
+            self.context = ("port", m[1]); return
+        if m := re.fullmatch(r"vlan (\d+)", command): self.vlans.setdefault(int(m[1]), f"VLAN{int(m[1]):04}"); self.context = ("vlan", int(m[1])); return
+        kind, item = self.context if isinstance(self.context, tuple) else ("", "")
+        if kind == "vlan" and (m := re.fullmatch(r"name (\S+)", command)): self.vlans[item] = m[1]; return
+        if kind != "port": return self.errors
+        p = self.ports[item]
+        if command in ("shutdown", "no shutdown"): p["shut"] = command == "shutdown"
+        elif command == "no description": p["description"] = ""
+        elif m := re.fullmatch(r"description (.+)", command): p["description"] = m[1]
+        elif m := re.fullmatch(r"switchport mode (access|trunk)", command): p["mode"] = m[1]
+        elif m := re.fullmatch(r"switchport access vlan (\d+)", command): p["untagged"] = int(m[1])
+        elif m := re.fullmatch(r"switchport trunk native vlan (\d+)", command): p["native"] = int(m[1])
+        elif m := re.fullmatch(r"switchport trunk allowed vlan (add|remove) (\S+)", command): p["allowed"] = p["allowed"] | vlan_set(m[2]) if m[1] == "add" else p["allowed"] - vlan_set(m[2])
+        elif self.setting(p, command): pass
+        else: return self.errors
+
+
 class UpsDemo:
     simulated, prompt_style = True, "apc"
 
@@ -542,5 +597,5 @@ class LantronixDemo:
 
 
 DEMOS = {"hpe_comware": ComwareDemo, "cisco_aireos": WirelessDemo, "apc_rpdu": PowerDemo, "apc_ups": UpsDemo, "cyberpower_ups": CyberPowerDemo, "opengear": OpengearDemo, "lantronix_slc": LantronixDemo, "hp_procurve": ProCurveDemo, "ruckus_fastiron": FastIronDemo,
-         "huawei_vrp": HuaweiDemo, "cisco_smb": SmallBusinessDemo}
+         "huawei_vrp": HuaweiDemo, "cisco_smb": SmallBusinessDemo, "planet_gs5220": PlanetDemo}
 for _ident, _demo in DEMOS.items(): _demo.library = _ident

@@ -48,6 +48,7 @@ A save counts only if the device gives a known answer, or if the saved configura
 | Cisco ASA | `write memory` | `[OK]` |
 | Cisco NX-OS | `copy running-config startup-config` | "Copy complete", or compare |
 | Cisco Small Business | `copy running-config startup-config`, answers yes to overwrite | Its message, or compare |
+| PLANET GS-5220 | `copy running-config startup-config` | "Saving … bytes to flash:startup-config" |
 | Arista EOS | `copy running-config startup-config` | "Copy completed successfully", or compare |
 | Aruba AOS-CX | `write memory` | "[Success]", or compare |
 | ProCurve / ArubaOS-Switch | `write memory` | `show config status` |

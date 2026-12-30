@@ -103,6 +103,8 @@ def read_only(command):
 def spread(value):
     """'1 10 to 20' as a set of VLAN numbers."""
     text = re.sub(r"\s+to\s+", "-", value.strip())
+    text = re.sub(r"-4095$", "-4094", re.sub(r"(?:^|,)4095$", "", text))  # some brands count the reserved VLAN 4095
+    if not text: return set()
     return vlan_set(text if text in ("all", "none") else ",".join(text.split()))
 
 
@@ -286,7 +288,7 @@ class LibrarySwitch(LibraryDriver):
         for row in rows:
             port = ports.get(self.full_name(row["port"]))
             if not port: continue
-            port.status, port.speed = rules["states"].get(row["status"], "unknown"), row.groupdict().get("speed") or "unknown"
+            port.status, port.speed = rules["states"].get(row["status"], rules.get("other_state", "unknown")), row.groupdict().get("speed") or "unknown"
             if port.status == "notconnect" and not port.config["enabled"]: port.status = "disabled"
         if not self.trunk_edits:
             for port in ports.values():

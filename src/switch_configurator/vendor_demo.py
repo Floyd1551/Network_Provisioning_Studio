@@ -33,7 +33,7 @@ POWER = {"show poe": ("Port   Priority  Limit    Granted  State\n", "Et{n}    lo
          "show poe interface | no-more": ("Interface    Admin       Oper    Max\n", " ge-0/0/{n}    {state}      ON     15.4W   Low", ("Enabled", "Disabled"))}
 
 
-SAVED = {"arista_eos": "Copy completed successfully.", "cisco_nxos": "[########################################] 100%\nCopy complete.", "aruba_cx": "Copying configuration: [Success]",
+SAVED = {"planet_gs5220": "Building configuration...\n% Saving 2310 bytes to flash:startup-config", "arista_eos": "Copy completed successfully.", "cisco_nxos": "[########################################] 100%\nCopy complete.", "aruba_cx": "Copying configuration: [Success]",
          "extreme_exos": "Saving configuration................................. done!\nConfiguration saved to primary.cfg successfully.",
          "hpe_comware": "Validating file. Please wait....\nSaved the current configuration to mainboard device successfully."}
 

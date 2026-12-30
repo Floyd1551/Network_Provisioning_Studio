@@ -18,7 +18,7 @@ QUIET, LIMIT, SIZE = 2.5, 90, 400_000
 
 # First match wins, so names that appear inside others come later.
 BRANDS = tuple((re.compile(pattern, re.I), name) for pattern, name in (
-    (r"Adaptive Security Appliance|\bciscoasa\b", "Cisco ASA firewall"), (r"\bPLANET\b.*(?:Technology|Switch)|\b(?:WGSW|SGS|GS|IGS|GSW|MGSW|XGS|FGSW)-\d{4,}", "Planet switch"),
+    (r"Adaptive Security Appliance|\bciscoasa\b", "Cisco ASA firewall"), (r"\bPLANET\b.*(?:Technology|Switch)|(?:\b|PLANET)(?:WGSW|SGS|GS|IGS|GSW|MGSW|XGS|FGSW)-\d{4,}", "Planet switch"),
     (r"NETGEAR|ProSAFE", "Netgear switch"), (r"EdgeSwitch", "Ubiquiti EdgeSwitch"), (r"EdgeOS|EdgeRouter", "Ubiquiti EdgeRouter"), (r"VyOS|Vyatta", "VyOS router"),
     (r"PowerConnect|Dell (?:EMC )?Networking N\d", "Dell PowerConnect or N-series switch"), (r"Force10|Dell (?:EMC )?(?:Networking|Application) (?:OS|Software)|FTOS", "Dell Force10 switch"),
     (r"D-Link|\b(?:DGS|DES|DXS)-\d{4}", "D-Link switch"), (r"Zy(?:XEL|NOS)", "Zyxel switch"), (r"Allied ?Telesis|AlliedWare", "Allied Telesis switch"),
