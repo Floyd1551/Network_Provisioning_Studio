@@ -1,28 +1,33 @@
-# Network Provisioning Studio 1.0 RC3
-
-**Windows installer:** run `NetworkProvisioningStudio-1.0.0rc8-Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
-
-**Portable Windows release:** extract the release ZIP and run `NetworkProvisioningStudio.exe`. No Python installation is needed for the packaged app. See [installation, upgrades and release limitations](docs/RELEASE.md). This release candidate is ready for local review and lab qualification; physical-device validation remains pending.
-
-A Windows desktop MVP using Python, PySide6, pySerial and SQLite. The GUI edits a vendor-neutral configuration model; platform-specific drivers create native CLI; a serial transport exchanges commands with the switch. Stateful demos exercise each supported platform without hardware. See [supported platforms and limitations](docs/SUPPORTED_PLATFORMS.md).
-
-Version 0.3 adds a **Routers** workspace with SSH connections, static IPv4 interface addressing, static routes, platform-specific traffic rules, FortiOS policy source NAT, RouterOS masquerade, reusable provisioning drafts, native CLI review, backups and readback verification. The existing switch workspace remains available. The installed executable retains its original `switch-configurator.exe` name.
-
-Version 0.4 adds a **Provisioning wizard** in both workspaces. It guides you through scenario selection, settings and a combined draft summary. Twelve scenarios cover branch routing, outbound/service access, routed LANs, static routes, source NAT, access VLANs, guest/camera/server ports, uplinks and unused ports. Unsupported scenarios are disabled. Finish stages changes; the existing review/apply workflow still performs fresh discovery, backups and verification. See [wizard scenarios and examples](docs/PROVISIONING_WIZARD.md).
-
-The current development build also includes **Saved** devices (**Save connected device** fills in the details for you and can capture the current settings): searchable inventory by site/role/model/firmware, optional Windows Credential Manager storage, and connection loading for switch SSH/serial and router SSH. Loading a profile does not connect or deploy. Use **Capture connected device lab evidence** to refresh and save discovery observations. Captures retain configuration secrets and explicitly distinguish demos from live discovery; neither certifies provisioning. See [hardware validation](docs/HARDWARE_VALIDATION.md) and the [requested phase status](docs/IMPLEMENTATION_STATUS.md).
-
-**Coverage is feature-specific, not universal.** Cisco IOS/IOS-XE, Cisco ASA, Fortinet FortiOS, Juniper Junos/SRX, Aruba AOS-CX and MikroTik RouterOS have managed CLI provisioning features. The **Firewalls** workspace adds bounded access-rule provisioning for Palo Alto PAN-OS, Check Point Management and SonicWall SonicOS. Their SSH adapters remain discovery-only. All adapters are experimental and hardware-untested. See the [router/firewall matrix](docs/ROUTER_FIREWALL.md) and [API workflow and restrictions](docs/FIREWALL_APIS.md) before connecting hardware.
-
-Version 0.5 added **Network services**: seven IOS/IOS-XE scenarios for DNS, NTP, DHCP, IPv6 addressing/static routes, OSPFv2 and existing VLAN interface IPv4; Junos supports DNS/NTP. Version 0.6 adds a RouterOS WireGuard interface/peer/route scenario and the three native firewall API adapters. API drafts can be saved, loaded and reviewed with explicit target and policy scope. Services use native review, backups and configuration readback. See [network services](docs/NETWORK_SERVICES.md).
-
-## What it is for
+# Network Provisioning Studio
 
 Used enterprise switches are cheap and good, but hard to configure without training. This app lets you plug in a cable, see the ports, change them and undo mistakes, and it lets experienced people do the same work faster. Changes are **staged**, then **running**, then **written to memory** once you are happy. See [the change workflow](docs/CHANGE_WORKFLOW.md), which also covers first-time setup, the network plan and problem reports. A **health check** points out risky settings and stages the fixes, and a **network binder** prints your port maps, labels, diagram and change history: see [health check and binder](docs/HEALTH_CHECK_AND_BINDER.md). You can also **find and test** ports, cables and SFP modules, **replace** one switch with another, and **rescue** a used Catalyst with a lost password: see [find, replace and rescue](docs/FIND_REPLACE_RESCUE.md).
 
 **New here?** Follow the [illustrated how-to guide](docs/HOW_TO.md).
 
-## Run
+![The front panel of a 48-port Catalyst switch, with each port colored by VLAN](docs/images/readme/front-panel.png)
+
+| | |
+| --- | --- |
+| ![A PLANET fiber switch in the same front panel view](docs/images/readme/another-brand.png) | ![A network plan with devices, cables and an address plan](docs/images/readme/network-plan.png) |
+| ![The exact commands, shown for approval before they are sent](docs/images/readme/review-changes.png) | ![A health check that explains what to fix and why](docs/images/readme/health-check.png) |
+
+The pictures show the app with a simulated sample network.
+
+## Install
+
+Download the latest version from [Releases](https://github.com/Floyd1551/Network_Provisioning_Studio/releases).
+
+**Windows installer:** run the file ending in `Setup-x64.exe` for a per-user installation with an app icon, Start menu entry, optional desktop shortcut and uninstall support. No Python installation or administrator rights required. Saved devices and backups survive uninstall.
+
+**Portable Windows release:** extract the release ZIP and run `NetworkProvisioningStudio.exe`. No Python installation is needed for the packaged app. See [installation, upgrades and release limitations](docs/RELEASE.md). This release candidate is ready for local review and lab qualification; physical-device validation remains pending.
+
+## Supported equipment
+
+![Product support matrix for switches, routers, firewalls and other rack equipment](docs/images/readme/support-matrix.png)
+
+The same details in text: [switches](docs/SUPPORTED_PLATFORMS.md), [routers and firewalls](docs/ROUTER_FIREWALL.md) and [other rack equipment](docs/COMMAND_LIBRARIES.md).
+
+## Run from source
 
 From PowerShell in this directory, with Python 3.11+ installed:
 
@@ -36,7 +41,7 @@ If Python is not on PATH, use `./setup.ps1 -Python 'C:\path\to\python.exe'`. Set
 For the existing installation, close and reopen the app to load these source updates. If PowerShell blocks `.ps1` scripts, launch the executable directly without changing execution policy:
 
 ```powershell
-& 'C:\Users\floyd\Development Projects\visual-switch-configurator\.venv\Scripts\switch-configurator.exe'
+.\.venv\Scripts\switch-configurator.exe
 ```
 
 ## Connect and configure
@@ -58,6 +63,20 @@ A visible activity bar and persistent stage messages report scanning, opening th
 The switch is drawn with its sockets where they are on the front. A linked port holds a plug in its VLAN's color, with the VLAN number on it; an empty socket has no link, × is turned off and ! is stopped by an error. The key under the switch lists the VLANs in use. Select a port to see its settings and what is plugged into it. The side menu opens the console, the device's own output, the history of changes, routers, firewalls and saved devices.
 
 After discovery, select ports or use a provisioning wizard to stage changes, inspect the native commands and approve deployment. Physical-device qualification remains pending.
+
+## Release notes and coverage
+
+A Windows desktop MVP using Python, PySide6, pySerial and SQLite. The GUI edits a vendor-neutral configuration model; platform-specific drivers create native CLI; a serial transport exchanges commands with the switch. Stateful demos exercise each supported platform without hardware. See [supported platforms and limitations](docs/SUPPORTED_PLATFORMS.md).
+
+Version 0.3 adds a **Routers** workspace with SSH connections, static IPv4 interface addressing, static routes, platform-specific traffic rules, FortiOS policy source NAT, RouterOS masquerade, reusable provisioning drafts, native CLI review, backups and readback verification. The existing switch workspace remains available. The installed executable retains its original `switch-configurator.exe` name.
+
+Version 0.4 adds a **Provisioning wizard** in both workspaces. It guides you through scenario selection, settings and a combined draft summary. Twelve scenarios cover branch routing, outbound/service access, routed LANs, static routes, source NAT, access VLANs, guest/camera/server ports, uplinks and unused ports. Unsupported scenarios are disabled. Finish stages changes; the existing review/apply workflow still performs fresh discovery, backups and verification. See [wizard scenarios and examples](docs/PROVISIONING_WIZARD.md).
+
+The current development build also includes **Saved** devices (**Save connected device** fills in the details for you and can capture the current settings): searchable inventory by site/role/model/firmware, optional Windows Credential Manager storage, and connection loading for switch SSH/serial and router SSH. Loading a profile does not connect or deploy. Use **Capture connected device lab evidence** to refresh and save discovery observations. Captures retain configuration secrets and explicitly distinguish demos from live discovery; neither certifies provisioning. See [hardware validation](docs/HARDWARE_VALIDATION.md) and the [requested phase status](docs/IMPLEMENTATION_STATUS.md).
+
+**Coverage is feature-specific, not universal.** Cisco IOS/IOS-XE, Cisco ASA, Fortinet FortiOS, Juniper Junos/SRX, Aruba AOS-CX and MikroTik RouterOS have managed CLI provisioning features. The **Firewalls** workspace adds bounded access-rule provisioning for Palo Alto PAN-OS, Check Point Management and SonicWall SonicOS. Their SSH adapters remain discovery-only. All adapters are experimental and hardware-untested. See the [router/firewall matrix](docs/ROUTER_FIREWALL.md) and [API workflow and restrictions](docs/FIREWALL_APIS.md) before connecting hardware.
+
+Version 0.5 added **Network services**: seven IOS/IOS-XE scenarios for DNS, NTP, DHCP, IPv6 addressing/static routes, OSPFv2 and existing VLAN interface IPv4; Junos supports DNS/NTP. Version 0.6 adds a RouterOS WireGuard interface/peer/route scenario and the three native firewall API adapters. API drafts can be saved, loaded and reviewed with explicit target and policy scope. Services use native review, backups and configuration readback. See [network services](docs/NETWORK_SERVICES.md).
 
 ## Command libraries and other devices
 
