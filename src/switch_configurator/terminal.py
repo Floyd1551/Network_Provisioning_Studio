@@ -4,6 +4,7 @@ import re
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QTextCursor, QFont
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPlainTextEdit, QLineEdit, QPushButton, QCheckBox
+from .console_probe import plain
 
 
 class ConsoleWorker(QThread):
@@ -70,17 +71,21 @@ class TerminalDialog(QDialog):
         close.clicked.connect(self.close)
         controls.addWidget(close)
         layout.addLayout(controls)
+        self.partial = ""
         self.worker = ConsoleWorker(port, baud)
         self.worker.output.connect(self.append)
         self.worker.failure.connect(lambda error: self.append("\nSERIAL ERROR: " + error))
         self.worker.start()
 
     def append(self, text):
-        text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text).replace("\r", "")
+        text, self.partial = self.partial + text, ""
+        if cut := re.search(r"\x1b(?:\[[0-9;?]*)?$", text): text, self.partial = text[:cut.start()], cut[0]  # the rest of this code is still on its way
+        text = plain(text)
         cursor = self.output.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         for character in text:
-            if character == "\b": cursor.deletePreviousChar()
+            if character == "\b":
+                if cursor.positionInBlock(): cursor.deletePreviousChar()
             else: cursor.insertText(character)
         self.output.setTextCursor(cursor)
         self.output.ensureCursorVisible()

@@ -30,10 +30,13 @@ def erase(text):
     return "".join(kept)
 
 
-def clean(text):
-    # Huawei prints a space and steps back over it; ProCurve starts a new line with ESC E.
-    text = re.sub(r" \x1b\[1D", "", text).replace("\x1bE", "\n")
-    return erase(re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[=>78Z])", "", text).replace("\r", "").replace("\x07", ""))
+def plain(text):
+    """Text without terminal codes. Stepping left becomes backspaces, because devices do it only to rub something out."""
+    text = re.sub(r"\x1b\[(\d{0,3})D", lambda step: "\b" * int(step[1] or 1), text).replace("\x1bE", "\n")  # ProCurve starts a new line with ESC E
+    return re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[=>78Z])", "", text).replace("\r", "").replace("\x07", "")
+
+
+def clean(text): return erase(plain(text))
 
 
 def readable(data):

@@ -480,8 +480,8 @@ class PlanetDemo(SwitchDemo):
         if command == "show running-config": return self.running()
         if command in ("terminal length 0", "terminal width 0"): return ""
         if command == "show interface * status":
-            return "Interface              Mode     Speed & Duplex  Max Frame  Excessive  Link\n---------------------- -------  --------------- ---------  ---------  --------\n" + "\n".join(
-                f"{n:<22} {'disabled' if p['shut'] else 'enabled '} Auto            10056      Discard    {'1Gfdx' if p['up'] and not p['shut'] else 'Down'}" for n, p in self.ports.items())
+            return "Interface              Mode     Speed & Duplex  Flow Control  Max Frame  Excessive  Link      \n----------------------  -------  --------------  ------------  ---------  ---------  --------  \n" + "\n".join(
+                f"{n:<22}  {'disabled' if p['shut'] else 'enabled '} Auto            disabled      10056      Discard    {'1Gfdx' if p['up'] and not p['shut'] else 'Down'}       " for n, p in self.ports.items())
         if command == "show vlan": return "VLAN  Name                              Interfaces\n----  --------------------------------  ----------\n" + "\n".join(f"{v:<5} {name:<33} Gi 1/1-24" for v, name in sorted(self.vlans.items()))
         if command == "show lldp neighbors": return "Local Interface    : GigabitEthernet 1/2\nChassis ID         : 00-24-38-A5-5F-00\nPort ID            : eth0\nPort Description   : \nSystem Name        : AP-LOBBY\nSystem Capabilities : Bridge(+), WLAN Access Point(+)\nManagement Address : 192.0.2.10 (IPv4)\n"
         if command == "show mac address-table": return "Type    VID  MAC Address        Ports\nStatic  1    01:00:0c:cc:cc:cc   CPU\nDynamic 10   00:aa:bb:00:00:01   GigabitEthernet 1/1\nDynamic 1    00:aa:bb:00:00:02   GigabitEthernet 1/21"

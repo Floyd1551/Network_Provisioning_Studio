@@ -1,6 +1,8 @@
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
+from PySide6.QtWidgets import QApplication
 from switch_configurator.connected import attach
 from switch_configurator.console_probe import clean
 from switch_configurator.library_demo import PlanetDemo
@@ -9,6 +11,7 @@ from switch_configurator.panel_layout import layout
 from switch_configurator.service import Service
 from switch_configurator.storage import Store
 from switch_configurator.survey import guess
+from switch_configurator.terminal import TerminalDialog
 from switch_configurator.transport import Login, SerialTransport
 from switch_configurator.vendors import get_driver, identify
 from switch_configurator.vendors.library import spread
@@ -44,7 +47,8 @@ RUNNING = "\n".join(["Building configuration...", "hostname LAB-PLANET", "userna
 VLANS = "VLAN  Name                              Interfaces\n----  --------------------------------  ----------\n1     default                           Gi 1/1-24\n"
 
 
-def rub(text): return "\b" * len(text) + " " * len(text) + "\b" * len(text)
+def rub(text, back="\b"): return back * len(text) + " " * len(text) + back * len(text)
+def turn(): return rub(PAGER, "\x1b[D")  # the page marker is rubbed out by stepping left
 
 
 class Retyping(Shell):
@@ -52,7 +56,7 @@ class Retyping(Shell):
     paging, waiting = True, ""
 
     def __call__(self, data):
-        if data == b" " and self.waiting: rest, self.waiting = self.waiting, ""; return (rub(PAGER) + rest).encode()
+        if data == b" " and self.waiting: rest, self.waiting = self.waiting, ""; return (turn() + rest).encode()
         if self.login or data == b"\r": return super().__call__(data)
         command = data.decode().rstrip("\r")
         body = super().__call__(data).decode().partition("\r\n")[2].replace("\r\n", "\n").replace("\n", "\r\n")
@@ -72,6 +76,7 @@ class PlanetTests(unittest.TestCase):
 
     def test_backspaces_are_carried_out(self):
         self.assertEqual(clean("sho" + rub("sho") + "show ve" + rub("show ve") + "show version\r\n"), "show version\n")
+        self.assertEqual(clean("one\r\n" + PAGER + turn() + "two"), "one\ntwo")
         self.assertEqual(clean("line\r\n" + "\b" * 9 + "next"), "line\nnext")
 
     def test_the_real_capture_is_understood(self):
@@ -85,6 +90,20 @@ class PlanetTests(unittest.TestCase):
         self.assertTrue(all(p.manageable for p in device.ports.values()))
         self.assertTrue(driver.is_error("                   ^\n% Invalid word detected at '^' marker."))
         self.assertFalse(driver.is_error("% Saving 1833 bytes to flash:startup-config"))
+
+    def test_the_real_status_table(self):
+        row = "GigabitEthernet 1/{}     enabled  Auto            disabled      10056      Discard    {}       "
+        pattern = get_driver("planet_gs5220").rules["status_row"]
+        self.assertEqual([re.match(pattern, row.format(9, link))["status"] for link in ("Down", "1Gfdx", "100Mhdx", "Up")], ["Down", "1Gfdx", "100Mhdx", "Up"])
+        self.assertIsNone(re.match(pattern, row.format(9, "Loop")))
+        text = "".join(row.format(n, "Down") + "\r\n" + PAGER + turn() for n in range(1, 25))
+        self.assertEqual(len([line for line in clean(text).splitlines() if re.match(pattern, line)]), 24)
+
+    def test_the_live_terminal_rubs_out_the_page_marker(self):
+        app = QApplication.instance() or QApplication([])
+        with patch("switch_configurator.terminal.ConsoleWorker.start"): dialog = TerminalDialog("COM9", 115200)
+        for character in "one\r\n" + PAGER + turn() + "two\r\nsho" + rub("sho") + "show vlan": dialog.append(character)  # one at a time, so every code is split
+        self.assertEqual(dialog.output.toPlainText(), "one\ntwo\nshow vlan"); dialog.close(); app.processEvents()
 
     def test_other_brands_and_models_are_not_claimed(self):
         self.assertIsNone(identify(VERSION.replace("PLANETGS-5220-16S8C", "PLANETWGSW-24040"), "show version"))
