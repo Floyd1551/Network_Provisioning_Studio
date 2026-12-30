@@ -2,7 +2,7 @@
 
 This guide takes you from a console cable to a working, saved change. You do not need to know any commands. The numbers in the text match the pink circles in each picture.
 
-The pictures come from version 1.0 RC7 connected to a simulated switch. Your device will show its own name, ports and colors.
+The pictures come from version 1.0 RC8 connected to a simulated switch. Your device will show its own name, ports and colors.
 
 **Before you use this on real equipment:** this is a pre-release. Use a device that nobody depends on, get permission if it is not yours, and keep a copy of its configuration outside the app.
 
@@ -34,8 +34,8 @@ The cable goes into the port marked **Console** on the device. That is not one o
 
 ## 2. Install the app
 
-1. Open the [download page for version 1.0 RC7](https://github.com/Floyd1551/Network_Provisioning_Studio/releases/tag/v1.0.0-rc7).
-2. Under **Assets**, download `NetworkProvisioningStudio-1.0.0rc7-Setup-x64.exe` and run it.
+1. Open the [download page for version 1.0 RC8](https://github.com/Floyd1551/Network_Provisioning_Studio/releases/tag/v1.0.0-rc8).
+2. Under **Assets**, download `NetworkProvisioningStudio-1.0.0rc8-Setup-x64.exe` and run it.
 3. Windows may warn about an unknown publisher, because the installer is not signed. Continue only if you downloaded it from the page above. On a work computer, ask your IT department first.
 4. Open **Network Provisioning Studio** from the Start menu.
 
